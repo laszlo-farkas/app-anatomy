@@ -1,0 +1,28 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+      - run: swift test
+      - name: Build universal unsigned app
+        run: |
+          xcodegen generate
+          xcodebuild -project AppAnatomy.xcodeproj -scheme AppAnatomy -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath .build/ci CODE_SIGNING_ALLOWED=NO build
+          app='.build/ci/Build/Products/Release/App Anatomy.app'
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/App Anatomy"
+          lipo -verify_arch arm64 x86_64 "$app/Contents/Helpers/AppAnatomyUpdater"

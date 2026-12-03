@@ -1,0 +1,115 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
+    runs-on: macos-26
+    timeout-minutes: 45
+    environment: release
+    env:
+      NOTARY_PROFILE: app-anatomy-ci
+      SIGNING_IDENTITY: ${{ vars.SIGNING_IDENTITY }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Check version and run tests
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "NOTARY_KEYCHAIN=$RUNNER_TEMP/app-anatomy.keychain-db" >> "$GITHUB_ENV"
+          version="$(awk '$1 == "MARKETING_VERSION:" { print $2; exit }' project.yml)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME must match the bundle version v$version."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          swift test
+
+      - name: Install Developer ID and validate notarization credentials
+        shell: bash
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_DEVELOPER_TEAM_ID: ${{ secrets.APPLE_DEVELOPER_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${SIGNING_IDENTITY:?Set the SIGNING_IDENTITY release variable}"
+          : "${APPLE_CERTIFICATE_BASE64:?Set the APPLE_CERTIFICATE_BASE64 release secret}"
+          : "${APPLE_CERTIFICATE_PASSWORD:?Set the APPLE_CERTIFICATE_PASSWORD release secret}"
+          : "${APPLE_DEVELOPER_TEAM_ID:?Set the APPLE_DEVELOPER_TEAM_ID release secret}"
+          : "${APPLE_ID:?Set the APPLE_ID release secret}"
+          : "${APPLE_APP_SPECIFIC_PASSWORD:?Set the APPLE_APP_SPECIFIC_PASSWORD release secret}"
+          umask 077
+          certificate="$(mktemp "$RUNNER_TEMP/app-anatomy-p12.XXXXXX")"
+          trap 'unlink "$certificate"' EXIT
+          keychain_password="$(openssl rand -hex 32)"
+          echo "::add-mask::$keychain_password"
+          printf '%s' "$APPLE_CERTIFICATE_BASE64" | base64 -D > "$certificate"
+          security create-keychain -p "$keychain_password" "$NOTARY_KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$NOTARY_KEYCHAIN"
+          security unlock-keychain -p "$keychain_password" "$NOTARY_KEYCHAIN"
+          security import "$certificate" -f pkcs12 -k "$NOTARY_KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$NOTARY_KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$NOTARY_KEYCHAIN"
+          security find-identity -v -p codesigning "$NOTARY_KEYCHAIN" | grep -F "$SIGNING_IDENTITY"
+          xcrun notarytool store-credentials "$NOTARY_PROFILE" --keychain "$NOTARY_KEYCHAIN" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_DEVELOPER_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD"
+
+      - name: Package, sign, and notarize
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          bash scripts/package-release.sh "$VERSION"
+
+      - name: Remove temporary keychain
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${NOTARY_KEYCHAIN:-}" && -f "$NOTARY_KEYCHAIN" ]]; then
+            security delete-keychain "$NOTARY_KEYCHAIN"
+          fi
+
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: signed-release
+          path: dist/release/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: signed-release
+          path: release
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          asset="App-Anatomy-$version-Universal.zip"
+          gh release create "$GITHUB_REF_NAME" "release/$asset" "release/$asset.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "App Anatomy $version" --generate-notes
