@@ -23,14 +23,13 @@ final class OpenFileCapabilityTests: XCTestCase {
                 object: FileObjectIdentity(deviceID: 1, inode: UInt64(index)), linkCount: 1,
                 sizeBytes: 10, access: OpenFileInspector.accessMode(0x1), observedAt: Date())
         }
-        let readings = (0..<processes).map { index in
-            ProcessFileReading(
-                process: ProcessIdentity(pid: pid_t(10 + index),
-                                         startedAt: Date(timeIntervalSince1970: 1)),
-                processName: "Process \(index)", component: nil,
-                descriptors: .known(index == 0 ? descriptors : [],
-                                    .observed("Read for the test.", by: .openFiles)),
-                socketDescriptorCount: index == 0 ? sockets : 0, observedAt: Date())
+        let readings: [ProcessFileReading] = (0..<processes).map { index in
+            let identity = ProcessIdentity(pid: pid_t(10 + index), startedAt: Date(timeIntervalSince1970: 1))
+            let files: [OpenFileDescriptor] = index == 0 ? descriptors : []
+            let reading: Determination<[OpenFileDescriptor]> = .known(files, .observed("Read for the test.", by: .openFiles))
+            let socketCount = index == 0 ? sockets : 0
+            return ProcessFileReading(process: identity, processName: "Process \(index)", component: nil,
+                                      descriptors: reading, socketDescriptorCount: socketCount, observedAt: Date())
         }
         return OpenFileSnapshot(applicationURL: URL(fileURLWithPath: "/Applications/Fixture.app"),
                                 readings: readings, startedAt: Date(), completedAt: Date())
