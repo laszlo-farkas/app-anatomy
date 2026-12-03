@@ -155,15 +155,23 @@ final class FileLocationConsolidationTests: XCTestCase {
                        "The first match has to be the most specific one.")
     }
 
-    func testTheSharedTableIsBuiltOnceRatherThanPerLookup() {
-        // Two references to the same resolved table, not two resolutions of it.
-        XCTAssertEqual(StandardLocation.all.count, StandardLocation.all.count)
-        let clock = ContinuousClock()
-        let elapsed = clock.measure {
-            for _ in 0..<20_000 { _ = StandardLocation.place(containing: "/System/Library/x") }
-        }
-        XCTAssertLessThan(elapsed, .milliseconds(500),
-                          "A realpath per lookup would be visible here.")
+    func testLocationLookupDoesNotResolveSymlinksPerDescriptor() throws {
+        let fm = FileManager.default
+        let scratch = fm.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: scratch, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: scratch) }
+
+        let target = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        let link = scratch.appendingPathComponent("library")
+        try fm.createSymbolicLink(at: link, withDestinationURL: target)
+
+        let scratchPlace = try XCTUnwrap(StandardLocation.place(containing: scratch.path))
+        let targetPlace = try XCTUnwrap(StandardLocation.place(containing: link.resolvingSymlinksInPath().path))
+        XCTAssertEqual(targetPlace.kind, .applications)
+        XCTAssertNotEqual(targetPlace.kind, scratchPlace.kind)
+        XCTAssertEqual(StandardLocation.place(containing: link.path)?.kind, scratchPlace.kind,
+                       "Lookup must use the recorded path, not re-resolve it through the filesystem.")
     }
 
     func testTheSharedTableCarriesNoOwnershipOrPolicy() {

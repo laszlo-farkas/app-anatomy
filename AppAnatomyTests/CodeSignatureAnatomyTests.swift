@@ -20,12 +20,13 @@ final class CodeSignatureAnatomyTests: XCTestCase {
     /// A minimal application bundle, optionally with a framework and a helper inside it.
     @discardableResult
     private func makeApp(at root: URL, name: String = "Fixture", identifier: String = "test.signature",
-                         nested: Bool = false, unsignedTool: Bool = false) throws -> URL {
+                         nested: Bool = false, unsignedTool: Bool = false,
+                         sourceText: String = "int main(void) { return 0; }") throws -> URL {
         let app = root.appendingPathComponent("\(name).app")
         let executable = app.appendingPathComponent("Contents/MacOS/\(name)")
         try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
         let source = root.appendingPathComponent("fixture.c")
-        try Data("int main(void) { return 0; }".utf8).write(to: source)
+        try Data(sourceText.utf8).write(to: source)
         try run("/usr/bin/xcrun", ["--sdk", "macosx", "clang", source.path, "-o", executable.path])
         try PropertyListSerialization.data(
             fromPropertyList: ["CFBundleIdentifier": identifier, "CFBundleExecutable": name,
@@ -164,12 +165,19 @@ final class CodeSignatureAnatomyTests: XCTestCase {
 
     func testModifiedExecutableFailsCryptographicVerification() throws {
         let root = try temporaryRoot()
-        let app = try makeApp(at: root)
+        let marker = "anatomy-signed-fixture-code-slot-42"
+        let app = try makeApp(at: root, sourceText: """
+            __attribute__((used, section("__TEXT,__const")))
+            static const char marker[] = "\(marker)";
+            int main(void) { return 0; }
+            """)
         try sign(app)
         let executable = app.appendingPathComponent("Contents/MacOS/Fixture")
         var bytes = try Data(contentsOf: executable)
-        // Flip a byte well inside the text segment, past the headers.
-        bytes[bytes.count / 2] ^= 0xff
+        // Target bytes in a signed section, not the midpoint of the file, which can fall in
+        // unsigned padding on another architecture or Xcode linker.
+        let range = try XCTUnwrap(bytes.range(of: Data(marker.utf8)))
+        bytes[range.lowerBound] ^= 0xff
         try bytes.write(to: executable)
 
         let report = try CodeSignatureAnalyzer().analyze(at: app)

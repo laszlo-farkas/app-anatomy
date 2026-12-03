@@ -9,7 +9,7 @@ version="${1:?Pass release version}"
 command -v xcodegen >/dev/null || brew install xcodegen
 xcodegen generate
 xcodebuild -project AppAnatomy.xcodeproj -scheme AppAnatomy -configuration Release \
-  -destination 'generic/platform=macOS' -derivedDataPath .build/release CODE_SIGNING_ALLOWED=NO build
+  -destination 'generic/platform=macOS' -derivedDataPath .build/release CODE_SIGNING_ALLOWED=NO ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO build
 base="$(mktemp -d)"
 trap 'rm -rf "$base"' EXIT
 stage="$base/distribution"
@@ -18,8 +18,10 @@ app="$stage/App Anatomy.app"
 ditto '.build/release/Build/Products/Release/App Anatomy.app' "$app"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" == "$version" ]]
 helper="$app/Contents/Helpers/AppAnatomyUpdater"
-lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/App Anatomy"
-lipo -verify_arch arm64 x86_64 "$helper"
+lipo "$app/Contents/MacOS/App Anatomy" -verify_arch arm64
+lipo "$app/Contents/MacOS/App Anatomy" -verify_arch x86_64
+lipo "$helper" -verify_arch arm64
+lipo "$helper" -verify_arch x86_64
 codesign --force --keychain "$NOTARY_KEYCHAIN" --sign "$SIGNING_IDENTITY" --options runtime --timestamp "$helper"
 codesign --force --keychain "$NOTARY_KEYCHAIN" --sign "$SIGNING_IDENTITY" --options runtime --timestamp "$app"
 codesign --verify --deep --strict "$app"
