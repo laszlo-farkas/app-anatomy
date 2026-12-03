@@ -1,0 +1,11 @@
+.DS_Store
+.build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+AppAnatomy.xcodeproj/
+
+# Offscreen verification renders: regenerate with scripts/render-check.sh. They are
+# evidence for a moment rather than source, and rewriting megabytes of PNG on every
+# run would dominate the history.
+docs/verification/

@@ -1,0 +1,164 @@
+import SwiftUI
+
+/// Re-runs the uninstall analysis once the facts it depends on have been read.
+///
+/// The scan needs the signature for declared application groups and the bundle report for
+/// the application's own size, so it waits for both. Waiting is what keeps it to one scan
+/// per selection instead of one per fact that arrives.
+private struct UninstallScanKey: Equatable {
+    let application: URL?
+    let securityReady: Bool
+    let bundleReady: Bool
+}
+
+struct ContentView: View {
+    @Environment(ApplicationStore.self) private var store
+    @State private var inspectorPresented = false
+    @State private var inspectorNode: AnatomyNode?
+    @State private var isDropTargeted = false
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    /// Owned here so the inspector summary and the Uninstall section share one scan.
+    @State private var uninstallSession = UninstallSession()
+    @State private var session = InspectionSession()
+    /// The Overview first: it is the surface that answers what the application is before
+    /// anybody has chosen a question to ask about it.
+    @State private var section: InspectionSection = .summary
+    /// The Uninstall action, opened from the toolbar, the hero menu, or the related-file rows in
+    /// the trailing inspector.
+    @State private var isUninstalling = false
+
+    init(inspectorInitiallyPresented: Bool = false, initialInspectorNode: AnatomyNode? = nil) {
+        _inspectorPresented = State(initialValue: inspectorInitiallyPresented)
+        _inspectorNode = State(initialValue: initialInspectorNode)
+    }
+
+    /// The native inspector column. Its visibility toggle lives in the toolbar.
+    ///
+    /// A selected bundle component takes precedence; otherwise the inspector shows what the
+    /// selected application stores on disk. The application's own summary is the Overview's.
+    @ViewBuilder
+    private var inspectorColumn: some View {
+        if let inspectorNode {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("Component").font(.headline)
+                    Spacer()
+                    Button("Back to App Summary", systemImage: "chevron.backward") { self.inspectorNode = nil }
+                        .labelStyle(.iconOnly).buttonStyle(.borderless)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                Divider()
+                NodeInspectorView(node: inspectorNode,
+                                  components: session.report?.root.components ?? [],
+                                  showApplicationSecurity: { section = .security })
+                    .id(inspectorNode.url)
+            }
+        } else if store.selectedApplication != nil {
+            AppSummaryInspector(
+                report: session.report,
+                related: uninstallSession.report,
+                isScanningRelated: uninstallSession.isScanning,
+                showUninstall: { isUninstalling = true }
+            )
+        } else {
+            ContentUnavailableView("No Application Selected", systemImage: "sidebar.right",
+                                   description: Text("Select an application to see what it stores on disk and what it has left outside its bundle."))
+        }
+    }
+
+    var body: some View {
+        @Bindable var store = store
+
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            SidebarView()
+                .navigationSplitViewColumnWidth(min: 210, ideal: 230, max: 280)
+        } content: {
+            ApplicationListView()
+                .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 340)
+        } detail: {
+            DetailView(application: store.selectedApplication, session: session, section: $section,
+                       inspectorPresented: $inspectorPresented, inspectorNode: $inspectorNode,
+                       uninstallSession: uninstallSession, isUninstalling: $isUninstalling)
+                .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+                .inspector(isPresented: $inspectorPresented) {
+                    inspectorColumn
+                        .inspectorColumnWidth(min: 280, ideal: 330, max: 460)
+                }
+        }
+        // The section deliberately survives a change of application, so the same pane can be
+        // compared across apps. Only the component selection, which belongs to one bundle,
+        // is cleared.
+        .onChange(of: store.selection) { _, _ in
+            inspectorNode = nil
+            // A comparison asked for about one application is not a comparison of the next one.
+            store.pendingComparison = nil
+        }
+        // …and a request the reader navigated away from is one they changed their mind about,
+        // rather than one that should fire whenever they next open that pane.
+        .onChange(of: section) { _, chosen in
+            if let pending = store.pendingComparison, pending.section != chosen {
+                store.pendingComparison = nil
+            }
+        }
+        // A sidebar destination may ask for a particular section. It is a one-shot request,
+        // cleared once honoured, so it cannot keep overriding the user's own choice.
+        .onChange(of: store.preferredSection) { _, requested in
+            guard let requested else { return }
+            section = requested
+            store.preferredSection = nil
+        }
+        // The scan reads declared application groups out of the signature, so it waits for
+        // the security check; otherwise a group container is missed on the first pass.
+        .task(id: UninstallScanKey(application: store.selection, securityReady: !session.isCheckingSecurity,
+                                   bundleReady: session.report != nil)) {
+            guard let application = store.selectedApplication, !session.isCheckingSecurity,
+                  session.report != nil else { return }
+            await uninstallSession.scan(.inspecting(application, report: session.report,
+                                                    signature: session.signature, store: store))
+        }
+        .onChange(of: store.filteredApplications.map(\.id)) { _, ids in
+            if let selected = store.selection, !ids.contains(selected) { store.selection = nil }
+        }
+        .onOpenURL { url in Task { await store.importApplications([url]) } }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard !urls.isEmpty, !store.isImporting else { return false }
+            Task { await store.importApplications(urls) }
+            return true
+        } isTargeted: { isDropTargeted = $0 }
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 12).stroke(.tint, lineWidth: 3)
+                    .padding(6).allowsHitTesting(false)
+            }
+        }
+        .alert("Could Not Import Applications", isPresented: Binding(
+            get: { store.importError != nil }, set: { if !$0 { store.importError = nil } }
+        )) { Button("OK", role: .cancel) { store.importError = nil } } message: {
+            Text(store.importError ?? "")
+        }
+        .preferredColorScheme(store.appearance == "System" ? nil : (store.appearance == "Dark" ? .dark : .light))
+        .task {
+            store.observeRunningApplications()
+            await store.loadLibraryIfNeeded()
+        }
+        .toolbar {
+            ToolbarItem {
+                Button("Toggle Inspector", systemImage: "sidebar.right") { inspectorPresented.toggle() }
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+            }
+            ToolbarItem {
+                Button("Inspect Application…", systemImage: "plus") { store.chooseApplications() }
+                    .disabled(store.isImporting)
+            }
+            ToolbarItem {
+                Button {
+                    Task { await store.reload() }
+                } label: {
+                    Label("Rescan Applications", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(store.isLoading)
+            }
+        }
+    }
+}
