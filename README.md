@@ -1,14 +1,16 @@
 # App Anatomy
 
-**See what’s inside a Mac app, and what it does when it runs.**
+**X-ray vision for your Mac apps.**
 
-App Anatomy is a native macOS 26+ inspector. Open an app to explore its bundle, follow the relationships between its components, and distinguish what it declares from what you can actually observe.
+Pick an installed app and look inside. App Anatomy maps the executables, frameworks, and extensions it ships and shows the evidence behind their relationships. For running apps, you can inspect the processes, open files, and network connections that macOS makes visible.
 
-On first launch, the macOS app asks you to accept its Terms of Use. You can read them again in Settings.
+[Download for Mac](https://laszlo-farkas.com/apps/app-anatomy/) · [GitHub Releases](https://github.com/laszlo-farkas/app-anatomy/releases)
+
+![App Anatomy’s dark-mode Overview inspecting Safari](docs/screenshots/overview-dark.webp)
 
 ## Install and update
 
-Download the universal ZIP from [GitHub Releases](https://github.com/laszlo-farkas/app-anatomy/releases), unzip it, and move **App Anatomy.app** to Applications. The release runs on Apple Silicon and Intel Macs with macOS 26 or later.
+Download the universal ZIP from [GitHub Releases](https://github.com/laszlo-farkas/app-anatomy/releases), unzip it, and move **App Anatomy.app** to Applications. The release runs on Apple Silicon and Intel Macs with macOS 26 or later. Review and accept the Terms of Use on first launch; you can open them again in Settings.
 
 Use **App Anatomy → Check for Updates…** to check manually. You can turn off opening-time checks in **Settings → Updates**. An update installs only when you choose **Install Update**. The app verifies the ZIP checksum and Developer ID signature before replacing itself.
 
@@ -24,13 +26,13 @@ Use **App Anatomy → Check for Updates…** to check manually. You can turn off
 
 Inspection is read-only. App Anatomy does not run scripts it finds inside the inspected bundle. For automation, the companion CLI can export inspection reports as JSON or Markdown.
 
-## Screenshots
+## Inside real macOS apps
 
-| Bundle contents and components | Code signature and notarization |
+| Components in Xcode | Relationships in Safari |
 | --- | --- |
-| ![Calculator's component inspector](docs/screenshots/components-light.png) | ![Calculator's Apple system signature in App Anatomy](docs/screenshots/signature-light.png) |
-| **Relationships graph** | **Privacy inspector** |
-| ![The relationships between Calculator's bundle components](docs/screenshots/relationships-plain.png) | ![Privacy declarations, capabilities, permissions and observed activity shown separately](docs/screenshots/privacy-light.png) |
+| ![Xcode’s executable, frameworks and helpers in the Components inspector](docs/screenshots/components-dark.webp) | ![Safari’s bundle relationships in the Anatomy inspector](docs/screenshots/relationships-dark.webp) |
+| **Code signature** | **Privacy inspector** |
+| ![How Xcode is signed, with the original identity and notarization evidence](docs/screenshots/signature-dark.webp) | ![Safari’s privacy declarations, capabilities, permissions and observed activity shown separately](docs/screenshots/privacy-dark.webp) |
 
 ## Build and run
 
