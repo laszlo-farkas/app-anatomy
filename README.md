@@ -1,6 +1,36 @@
+<div align="center">
+
+<img src="AppAnatomy/Assets.xcassets/AppIcon.appiconset/icon-128@2x.png" width="96" height="96" alt="App Anatomy app icon" />
+
 # App Anatomy
 
-**X-ray vision for your Mac apps.**
+**X-ray vision for your Mac apps**
+
+[![License](https://img.shields.io/badge/license-BSD--3--Clause-blue)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/laszlo-farkas/app-anatomy/ci.yml?branch=main&label=CI)](https://github.com/laszlo-farkas/app-anatomy/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/actions/workflow/status/laszlo-farkas/app-anatomy/release.yml?label=Release)](https://github.com/laszlo-farkas/app-anatomy/actions/workflows/release.yml)
+![macOS](https://img.shields.io/badge/macOS-26%2B-000000?logo=apple&logoColor=white)
+![Swift](https://img.shields.io/badge/Swift-6-FA7343?logo=swift&logoColor=white)
+[![Version](https://img.shields.io/github/v/release/laszlo-farkas/app-anatomy?label=version)](https://github.com/laszlo-farkas/app-anatomy/releases/latest)
+![Signed](https://img.shields.io/badge/signed-Developer%20ID%20%2B%20notarized-success)
+
+<br>
+
+<p><sub>Free and open source. Tips help me maintain releases, signing, and macOS compatibility.</sub></p>
+
+<a href="https://paypal.me/laszlofarkas78/5USD">
+  <img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-$5-FF8406?style=for-the-badge&logo=buymeacoffee&logoColor=white" alt="Buy me a coffee ($5)">
+</a>
+&nbsp;
+<a href="https://paypal.me/laszlofarkas78/8USD">
+  <img src="https://img.shields.io/badge/Buy%20me%20a%20beer-$8-D48E27?style=for-the-badge&logo=beer&logoColor=white" alt="Buy me a beer ($8)">
+</a>
+
+<br>
+
+<p><a href="#inside-real-macos-apps">Screenshots</a> · <a href="#install-and-update">Install</a> · <a href="#explore-an-app">Features</a> · <a href="#build-and-run">Build</a> · <a href="#support">Support</a> · <a href="https://github.com/laszlo-farkas/app-anatomy/releases/latest">Releases</a></p>
+
+</div>
 
 Pick an installed app and look inside. App Anatomy maps the executables, frameworks, and extensions it ships and shows the evidence behind their relationships. For running apps, you can inspect the processes, open files, and network connections that macOS makes visible.
 
@@ -84,7 +114,15 @@ locally in UserDefaults. Update checks query GitHub for public release metadata 
 
 ## Support
 
-App Anatomy is free. If you’d like to support development, you can [buy me a coffee ($5)](https://paypal.me/laszlofarkas78/5USD) or [a beer ($8)](https://paypal.me/laszlofarkas78/8USD).
+Optional PayPal tips help support development, signing, and macOS compatibility. App Anatomy remains free and open source.
+
+<a href="https://paypal.me/laszlofarkas78/5USD">
+  <img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-$5-FF8406?style=for-the-badge&logo=buymeacoffee&logoColor=white" alt="Buy me a coffee ($5)">
+</a>
+&nbsp;
+<a href="https://paypal.me/laszlofarkas78/8USD">
+  <img src="https://img.shields.io/badge/Buy%20me%20a%20beer-$8-D48E27?style=for-the-badge&logo=beer&logoColor=white" alt="Buy me a beer ($8)">
+</a>
 
 ## License
 
