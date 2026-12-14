@@ -28,7 +28,7 @@
 
 <br>
 
-<p><a href="#inside-real-macos-apps">Screenshots</a> · <a href="#install-and-update">Install</a> · <a href="#explore-an-app">Features</a> · <a href="#build-and-run">Build</a> · <a href="#support">Support</a> · <a href="https://github.com/laszlo-farkas/app-anatomy/releases/latest">Releases</a></p>
+<p><a href="#watch-the-demo">Demo</a> · <a href="#inside-real-macos-apps">Screenshots</a> · <a href="#install-and-update">Install</a> · <a href="#explore-an-app">Features</a> · <a href="#build-and-run">Build</a> · <a href="#support">Support</a> · <a href="https://github.com/laszlo-farkas/app-anatomy/releases/latest">Releases</a></p>
 
 </div>
 
@@ -37,6 +37,14 @@ Pick an installed app and look inside. App Anatomy maps the executables, framewo
 [Download for Mac](https://laszlo-farkas.com/apps/app-anatomy/) · [GitHub Releases](https://github.com/laszlo-farkas/app-anatomy/releases)
 
 ![App Anatomy’s dark-mode Overview inspecting Safari](docs/screenshots/overview-dark.webp)
+
+## Watch the demo
+
+<a href="https://youtu.be/KCJfXYOnFkE">
+  <img src="https://i.ytimg.com/vi/KCJfXYOnFkE/maxresdefault.jpg" width="640" alt="Play the 34-second App Anatomy trailer on YouTube" />
+</a>
+
+[Watch the 34-second trailer](https://youtu.be/KCJfXYOnFkE) · [Watch the full walkthrough](https://youtu.be/qac42ak1TIY)
 
 ## Install and update
 
