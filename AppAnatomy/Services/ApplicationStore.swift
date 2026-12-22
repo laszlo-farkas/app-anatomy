@@ -14,6 +14,7 @@ final class ApplicationStore {
     private(set) var hasLoadedLibrary = false
     var isImporting = false
     var importError: String?
+    var packageToInspect: URL?
     var discoveryIssues: [String] = []
     var scope: ApplicationScope = .all
     var sort: ApplicationSort = .name
@@ -218,6 +219,22 @@ final class ApplicationStore {
         }
         defaults.set(imported.keys.map(\.path).sorted(), forKey: "importedApplications")
         if !failures.isEmpty { importError = failures.joined(separator: "\n") }
+    }
+
+    func choosePackage() {
+        let panel = NSOpenPanel()
+        panel.title = "Inspect Download Before Installation"
+        panel.prompt = "Inspect"
+        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
+        panel.allowedContentTypes = ["zip", "pkg", "mpkg", "dmg"].compactMap { UTType(filenameExtension: $0) }
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            self.packageToInspect = url
+        }
     }
 
     func chooseApplications() {

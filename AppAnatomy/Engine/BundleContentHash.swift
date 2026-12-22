@@ -59,8 +59,9 @@ enum BundleContentHash {
         while true {
             try Task.checkCancellation()
             guard let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty else { break }
-            hasher.update(data: chunk)
             read += Int64(chunk.count)
+            guard read <= maximumFileBytes else { throw Failure.tooLarge(maximumFileBytes) }
+            hasher.update(data: chunk)
         }
         return Digest(hex: hex(hasher.finalize()), fileCount: 1, bytes: read, isPartial: false)
     }

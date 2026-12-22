@@ -32,7 +32,7 @@
 
 </div>
 
-Pick an installed app and look inside. App Anatomy maps the executables, frameworks, and extensions it ships and shows the evidence behind their relationships. For running apps, you can inspect the processes, open files, and network connections that macOS makes visible.
+Inspect a download before installing it, or pick an installed app and look inside. App Anatomy maps the executables, frameworks, and extensions it ships and shows the evidence behind their relationships. For running apps, you can inspect the processes, open files, and network connections that macOS makes visible.
 
 [Download for Mac](https://laszlo-farkas.com/apps/app-anatomy/) · [GitHub Releases](https://github.com/laszlo-farkas/app-anatomy/releases)
 
@@ -72,6 +72,17 @@ Inspection is read-only. App Anatomy does not run scripts it finds inside the in
 | **Code signature** | **Privacy inspector** |
 | ![How Xcode is signed, with the original identity and notarization evidence](docs/screenshots/signature-dark.webp) | ![Safari’s privacy declarations, capabilities, permissions and observed activity shown separately](docs/screenshots/privacy-dark.webp) |
 
+## Inspect a download before installing
+
+New in 0.1.1: choose **Inspect Download…** (Shift-Command-O) or drop a single ZIP, flat PKG or DMG into the window.
+The report reads the download's size, local provenance metadata, SHA-256 file digest and container information.
+ZIP and flat PKG show container entries; DMG shows image metadata without mounting. This first step does
+**not** inspect nested executable signatures or the filesystem inside an image, run an installer or extract
+any files. Reader failures and output limits are labelled explicitly. A VirusTotal report can be opened
+only after an explicit confirmation, using the file digest; App Anatomy does not upload the file.
+
+See the [development roadmap](docs/ROADMAP.md) for subsequent inspection and automation features.
+
 ## Build and run
 
 Requires macOS 26+, Xcode 26+ with its first-launch components installed, and XcodeGen.
@@ -107,7 +118,7 @@ arithmetic, deletion-safety judgements and the Safe Uninstall selection and remo
 are tested against fixture directories, and the live inspectors against this machine's own
 process table, so no test depends on which applications happen to be installed.
 Compiler/signing tools are used only to build the signing fixture; the inspection engine
-never invokes shell tools.
+never executes inspected code. The optional pre-install container inspector invokes fixed macOS system readers without a shell.
 
 ## Use
 

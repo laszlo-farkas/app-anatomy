@@ -119,10 +119,28 @@ struct ContentView: View {
         .onChange(of: store.filteredApplications.map(\.id)) { _, ids in
             if let selected = store.selection, !ids.contains(selected) { store.selection = nil }
         }
-        .onOpenURL { url in Task { await store.importApplications([url]) } }
+        .onOpenURL { url in
+            guard url.isFileURL else { return }
+            if PackageInspection.Kind(url: url) != nil {
+                guard store.packageToInspect == nil else { return }
+                store.packageToInspect = url
+            } else { Task { await store.importApplications([url]) } }
+        }
+        .sheet(isPresented: Binding(
+            get: { store.packageToInspect != nil },
+            set: { if !$0 { store.packageToInspect = nil } }
+        )) {
+            if let url = store.packageToInspect { PackageInspectionView(url: url).id(url) }
+        }
         .dropDestination(for: URL.self) { urls, _ in
-            guard !urls.isEmpty, !store.isImporting else { return false }
-            Task { await store.importApplications(urls) }
+            guard !urls.isEmpty, urls.allSatisfy(\.isFileURL), !store.isImporting else { return false }
+            if urls.contains(where: { PackageInspection.Kind(url: $0) != nil }) {
+                guard urls.count == 1, store.packageToInspect == nil else {
+                    store.importError = "Inspect one download at a time."
+                    return false
+                }
+                store.packageToInspect = urls[0]
+            } else { Task { await store.importApplications(urls) } }
             return true
         } isTargeted: { isDropTargeted = $0 }
         .overlay {
@@ -149,6 +167,10 @@ struct ContentView: View {
             ToolbarItem {
                 Button("Inspect Application…", systemImage: "plus") { store.chooseApplications() }
                     .disabled(store.isImporting)
+            }
+            ToolbarItem {
+                Button("Inspect Download…", systemImage: "shippingbox") { store.choosePackage() }
+                    .disabled(store.packageToInspect != nil)
             }
             ToolbarItem {
                 Button {

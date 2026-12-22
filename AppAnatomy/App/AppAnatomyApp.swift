@@ -34,6 +34,9 @@ struct AppAnatomyApp: App {
                 Button("Inspect Application…") { store.chooseApplications() }
                     .keyboardShortcut("o")
                     .disabled(!mayUseApp || store.isImporting)
+                Button("Inspect Download…") { store.choosePackage() }
+                    .keyboardShortcut("o", modifiers: [.command, .shift])
+                    .disabled(!mayUseApp || store.packageToInspect != nil)
             }
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") {
