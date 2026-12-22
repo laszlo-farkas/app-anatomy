@@ -46,6 +46,8 @@ Inspect a download before installing it, or pick an installed app and look insid
 
 [Watch the 34-second trailer](https://youtu.be/KCJfXYOnFkE) · [Watch the full walkthrough](https://youtu.be/qac42ak1TIY)
 
+[Watch pre-install inspection & Finder Quick Look (3:40)](https://youtu.be/ej7iRDqDHa8) · [Watch on the website](https://laszlo-farkas.com/apps/app-anatomy/#pre-install)
+
 ## Install and update
 
 Download the universal ZIP from [GitHub Releases](https://github.com/laszlo-farkas/app-anatomy/releases), unzip it, and move **App Anatomy.app** to Applications. The release runs on Apple Silicon and Intel Macs with macOS 26 or later. Review and accept the Terms of Use on first launch; you can open them again in Settings.
