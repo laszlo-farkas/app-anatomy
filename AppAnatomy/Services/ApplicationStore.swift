@@ -15,6 +15,78 @@ final class ApplicationStore {
     var isImporting = false
     var importError: String?
     var packageToInspect: URL?
+    private(set) var downloads: [DownloadedPackageEntry] = []
+    private(set) var downloadsPartial = false
+    private(set) var loadingDownloads = false
+    private var chosenDownloads: [URL: DownloadedPackageEntry] = [:]
+    private var downloadRevision = UUID()
+    private var downloadsFolder: URL?
+
+    var filteredDownloads: [DownloadedPackageEntry] {
+        let term = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return downloads.filter { term.isEmpty || $0.name.localizedCaseInsensitiveContains(term) }
+    }
+
+    /// The folder is enumerated on demand; an archive is not opened until selected.
+    func chooseDownloadsFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose a Folder for Download Inspection"
+        panel.prompt = "Choose Folder"
+        panel.directoryURL = downloadsFolder ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            self.downloadsFolder = url
+            Task { await self.loadDownloads(folder: url) }
+        }
+    }
+
+    var hasDownloadsFolder: Bool { downloadsFolder != nil }
+
+    func refreshDownloads() {
+        guard let folder = downloadsFolder else { chooseDownloadsFolder(); return }
+        Task { await loadDownloads(folder: folder) }
+    }
+
+    func loadDownloads(folder: URL) async {
+        let revision = UUID()
+        downloadRevision = revision
+        loadingDownloads = true
+        defer { if downloadRevision == revision { loadingDownloads = false } }
+        let worker = Task.detached(priority: .utility) { try DownloadedPackageInventory.read(folder: folder) }
+        do {
+            let listing = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, downloadRevision == revision else { return }
+            var entries = Dictionary(uniqueKeysWithValues: listing.entries.map { ($0.id, $0) })
+            for (url, entry) in chosenDownloads where entries[url] == nil { entries[url] = entry }
+            downloads = entries.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            downloadsPartial = listing.partial
+        } catch is CancellationError {} catch {
+            guard downloadRevision == revision else { return }
+            downloads = chosenDownloads.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            downloadsPartial = true
+        }
+    }
+
+    func inspectDownload(_ url: URL) {
+        guard let entry = DownloadedPackageEntry.read(url) else {
+            importError = "Choose a regular ZIP, DMG or PKG file."
+            return
+        }
+        chosenDownloads[entry.id] = entry
+        downloads.removeAll { $0.id == entry.id }
+        downloads.append(entry)
+        downloads.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        selection = nil
+        searchText = ""
+        pendingComparison = nil
+        anatomyFocus = nil
+        preferredSection = nil
+        scope = .downloads
+        packageToInspect = entry.id
+    }
     var discoveryIssues: [String] = []
     var scope: ApplicationScope = .all
     var sort: ApplicationSort = .name
@@ -86,6 +158,7 @@ final class ApplicationStore {
         case .watchlist: watchlist.count { url in applications.contains { $0.id == url } }
         case .running: applications.count { runningApplicationPaths.contains($0.canonicalPath) }
         case .uninstall: applications.count
+        case .downloads: downloads.count
         case .category(let category): applications.count { $0.category == category }
         }
     }
@@ -148,7 +221,7 @@ final class ApplicationStore {
     }
 
     var selectedApplication: InstalledApplication? {
-        applications.first { $0.id == selection }
+        scope == .downloads ? nil : applications.first { $0.id == selection }
     }
 
     func loadLibraryIfNeeded(roots: [URL] = ApplicationScanner.defaultRoots) async {
@@ -233,7 +306,7 @@ final class ApplicationStore {
         panel.treatsFilePackagesAsDirectories = false
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
-            self.packageToInspect = url
+            self.inspectDownload(url)
         }
     }
 

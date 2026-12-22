@@ -865,3 +865,18 @@ extension EntitlementsComponent {
         EntitlementCatalog.debugKeys.contains { state(of: $0) == .enabled }
     }
 }
+
+
+extension EntitlementsInspection {
+    func archivePresentation(memberPath: String) -> EntitlementsInspection {
+        var address = URLComponents()
+        address.scheme = "app-anatomy-archive"
+        address.path = "/" + memberPath
+        return EntitlementsInspection(url: address.url ?? URL(string: "app-anatomy-archive:unavailable")!,
+            name: name, bundleIdentifier: bundleIdentifier, version: version,
+            signatureTeamIdentifier: signatureTeamIdentifier, hardenedRuntime: hardenedRuntime,
+            components: components, relationships: relationships, observations: observations,
+            issues: issues.map { $0.replacingOccurrences(of: url.path, with: memberPath) },
+            nonCodeComponents: nonCodeComponents, truncated: truncated, inspectedAt: inspectedAt)
+    }
+}

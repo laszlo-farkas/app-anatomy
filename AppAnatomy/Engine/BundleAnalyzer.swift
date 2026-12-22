@@ -32,6 +32,10 @@ struct BundleAnalyzer: Sendable {
     var signingBudget = 24
     /// How many candidate script files are opened to read a shebang.
     var scriptBudget = 200
+    /// Set only for a verified private staged bundle. Avoid host dependency
+    /// lookups and shared cached binaries; incomplete filesystem metadata
+    /// must never produce a real signature assessment.
+    var inspectionRoot: URL? = nil
 
     func analyze(report: AnatomyReport, signature: CodeSignature? = nil) async -> BundleAnatomy {
         let root = report.root.url
@@ -45,8 +49,10 @@ struct BundleAnalyzer: Sendable {
         let mainExecutableID = candidates.first { id in components.contains { $0.id == id } }
         components = await withBuildVersions(components, mainExecutableID: mainExecutableID)
         try? Task.checkCancellation()
-        components = await withSignatures(components, mainExecutableID: mainExecutableID,
-                                          applicationSignature: signature)
+        if inspectionRoot == nil {
+            components = await withSignatures(components, mainExecutableID: mainExecutableID,
+                                              applicationSignature: signature)
+        }
 
         let mainExecutable = components.first { $0.id == mainExecutableID }
         // Technology answers come last: they are pure apart from the shebang reads, and they
@@ -65,7 +71,8 @@ struct BundleAnalyzer: Sendable {
             bundleIdentifier: report.metadata?.identifier,
             version: report.metadata?.version, build: report.metadata?.build,
             packageType: report.metadata?.packageType,
-            signingIdentifier: signature?.identifier, teamIdentifier: signature?.teamID)
+            signingIdentifier: inspectionRoot == nil ? signature?.identifier : nil,
+            teamIdentifier: inspectionRoot == nil ? signature?.teamID : nil)
 
         let relationships = relationships(components: components, identity: identity,
                                           metadata: report.metadata, rootName: root.lastPathComponent)
@@ -373,7 +380,7 @@ struct BundleAnalyzer: Sendable {
         for index in ordered.prefix(deploymentBudget) {
             guard !Task.isCancelled else { break }
             let url = result[index].url
-            guard let binary = try? await MachOCache.shared.details(at: url),
+            guard let binary = try? await binaryDetails(at: url),
                   let minimum = binary.primarySlice?.minimumOS else { continue }
             result[index] = result[index].with(builtMinimumSystem: minimum)
         }
@@ -414,9 +421,16 @@ struct BundleAnalyzer: Sendable {
     /// command can give — SwiftUI and Mac Catalyst leave no file inside the bundle at all.
     private func linkedLibraries(of mainExecutable: BundleComponent?) async -> [String] {
         guard let mainExecutable, !mainExecutable.architectures.isEmpty,
-              let binary = try? await MachOCache.shared.details(at: mainExecutable.url),
+              let binary = try? await binaryDetails(at: mainExecutable.url),
               let slice = binary.primarySlice else { return [] }
         return slice.dependencies.map(\.installName)
+    }
+
+    private func binaryDetails(at url: URL) async throws -> MachOBinary {
+        if let inspectionRoot {
+            return try MachOInspector.details(at: url, inspectionRoot: inspectionRoot)
+        }
+        return try await MachOCache.shared.details(at: url)
     }
 
     /// Reads shebangs off the main actor; every other stage of this analysis is already off it,

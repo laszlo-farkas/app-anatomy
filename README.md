@@ -74,12 +74,19 @@ Inspection is read-only. App Anatomy does not run scripts it finds inside the in
 
 ## Inspect a download before installing
 
-New in 0.1.1: choose **Inspect Download…** (Shift-Command-O) or drop a single ZIP, flat PKG or DMG into the window.
-The report reads the download's size, local provenance metadata, SHA-256 file digest and container information.
-ZIP and flat PKG show container entries; DMG shows image metadata without mounting. This first step does
-**not** inspect nested executable signatures or the filesystem inside an image, run an installer or extract
-any files. Reader failures and output limits are labelled explicitly. A VirusTotal report can be opened
-only after an explicit confirmation, using the file digest; App Anatomy does not upload the file.
+Choose **Downloads** in the sidebar and select a folder, or choose **Inspect Download…** (Shift-Command-O) or drop a single ZIP, flat PKG or DMG into the window. The initial report reads the download's size, local provenance, SHA-256 file digest and container information without installing anything.
+
+Choose **Inspect Contained Apps** to inspect the actual application bundles inside a verified private copy. Use the same native **Overview, Relationships, Signature, Entitlements, Privacy, Contents, Components and Bundle Details** views as for installed apps. The report includes bundle structure, executable dependencies, local signing evidence, declared permissions and raw Info.plist values. It never uses the matching installed application's data or runs the downloaded app.
+
+| ZIP: Soundpane | PKG: Zoom |
+| --- | --- |
+| ![Soundpane ZIP relationship map in Downloads](docs/screenshots/downloads-zip-dark.webp) | ![Zoom installer relationship map in Downloads](docs/screenshots/downloads-pkg-dark.webp) |
+
+- **DMG:** temporarily mounts supported images read-only, without browsing or launching their apps, and detaches the image after inspection.
+- **ZIP:** verifies supported ZIP32 entry paths, sizes, CRCs and contained links before private extraction. When Apple metadata can be faithfully restored and local code signing verifies, shows extracted signing evidence.
+- **Flat PKG:** expands the package in restricted private storage, never runs installer scripts, shows contained apps, bounded script/metadata text previews, declared bill-of-materials paths and other payload files. The original installer signature can be checked separately with macOS after explicit confirmation; Apple trust services may be contacted.
+
+Deep inspection has conservative resource and format limits, including a 256 MiB ZIP32 archive limit, 2 GiB expanded-data budget, support for flat XAR packages and unencrypted disk images without a license prompt. Unsupported or incomplete data is labelled, not treated as a security verdict. Runtime, actual granted permissions, and installed-app state are unavailable before installation. A VirusTotal report can be opened only after explicit confirmation using the SHA-256 file digest, never uploading the file.
 
 See the [development roadmap](docs/ROADMAP.md) for subsequent inspection and automation features.
 
@@ -118,7 +125,7 @@ arithmetic, deletion-safety judgements and the Safe Uninstall selection and remo
 are tested against fixture directories, and the live inspectors against this machine's own
 process table, so no test depends on which applications happen to be installed.
 Compiler/signing tools are used only to build the signing fixture; the inspection engine
-never executes inspected code. The optional pre-install container inspector invokes fixed macOS system readers without a shell.
+never executes inspected code. The pre-install inspector uses fixed macOS readers and restricted private extraction. The fixed expansion wrapper applies a per-file size limit; no archive-provided command or script is executed.
 
 ## Use
 

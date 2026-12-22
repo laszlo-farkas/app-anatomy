@@ -14,13 +14,16 @@ struct BundlePropertyListView: View {
     let name: String
     let session: BundleSession
     var dismiss: (() -> Void)?
+    var downloadedList: BundlePropertyList? = nil
+    var downloaded = false
+    private var displayedList: BundlePropertyList? { downloaded ? downloadedList : session.propertyList }
 
     @State private var search = ""
     @State private var selection: String?
     @State private var isExporting = false
 
     private var nodes: [BundlePropertyList.Node] {
-        let all = session.propertyList?.nodes ?? []
+        let all = displayedList?.nodes ?? []
         guard !search.isEmpty else { return all }
         return all.filter { $0.matches(search) }
     }
@@ -29,7 +32,7 @@ struct BundlePropertyListView: View {
         VStack(spacing: 0) {
             header
             Divider()
-            if let list = session.propertyList {
+            if let list = displayedList {
                 if nodes.isEmpty {
                     ContentUnavailableView.search(text: search)
                 } else {
@@ -50,9 +53,9 @@ struct BundlePropertyListView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task { await session.readPropertyList(at: url) }
+        .task { if !downloaded { await session.readPropertyList(at: url) } }
         .fileExporter(isPresented: $isExporting,
-                      document: TextDocument(text: session.propertyList?.text() ?? ""),
+                      document: TextDocument(text: displayedList?.text() ?? ""),
                       contentType: .plainText, defaultFilename: "\(name) Info") { _ in }
     }
 
@@ -60,7 +63,7 @@ struct BundlePropertyListView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Raw Info.plist").font(.headline)
-                Text(session.propertyList?.url?.path ?? url.path)
+                Text(displayedList?.url?.path ?? (downloaded ? name + "/Info.plist (archive snapshot)" : url.path))
                     .font(.caption.monospaced()).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
             }
@@ -69,11 +72,11 @@ struct BundlePropertyListView: View {
                 .textFieldStyle(.roundedBorder).frame(width: 220)
             Button("Copy", systemImage: "doc.on.doc") {
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(session.propertyList?.text() ?? "", forType: .string)
+                NSPasteboard.general.setString(displayedList?.text() ?? "", forType: .string)
             }
-            .disabled(session.propertyList == nil)
+            .disabled(displayedList == nil)
             Button("Export…", systemImage: "square.and.arrow.up") { isExporting = true }
-                .disabled(session.propertyList == nil)
+                .disabled(displayedList == nil)
             if let dismiss { Button("Done") { dismiss() }.keyboardShortcut(.defaultAction) }
         }
         .padding(.horizontal, 18).padding(.vertical, 12)

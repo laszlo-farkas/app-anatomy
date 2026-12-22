@@ -15,12 +15,17 @@ import UniformTypeIdentifiers
 /// measurement.
 struct BundleView: View {
     @Environment(ApplicationStore.self) private var store
-    let application: InstalledApplication
+    let application: InstalledApplication?
     let report: AnatomyReport
     let signature: CodeSignature?
     let session: BundleSession
     /// Takes the reader to another section of the inspector.
     var show: (InspectionSection) -> Void = { _ in }
+    var downloaded = false
+    var downloadedAnatomy: BundleAnatomy? = nil
+    var downloadedPropertyList: BundlePropertyList? = nil
+    var downloadedSignature: CodeSignatureAnatomy? = nil
+    private var displayedAnatomy: BundleAnatomy? { downloaded ? downloadedAnatomy : session.anatomy }
 
     @State private var isShowingPropertyList = false
     @State private var isShowingComparison = false
@@ -30,14 +35,14 @@ struct BundleView: View {
     @State private var isSizeExpanded = true
 
     private func honourPendingComparison() {
-        guard store.pendingComparison == .bundles else { return }
+        guard !downloaded, store.pendingComparison == .bundles else { return }
         store.pendingComparison = nil
         isShowingComparison = true
     }
 
     var body: some View {
         ScrollView {
-            if let anatomy = session.anatomy {
+            if let anatomy = displayedAnatomy {
                 VStack(alignment: .leading, spacing: 18) {
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .top, spacing: 18) {
@@ -69,15 +74,17 @@ struct BundleView: View {
                     declarations(anatomy)
                 }
                 .padding(20)
-            } else if session.isAnalyzing || report.root.children == nil {
+            } else if !downloaded && (session.isAnalyzing || report.root.children == nil) {
                 ProgressView("Explaining the bundle…")
                     .frame(maxWidth: .infinity, minHeight: 200)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: $isShowingPropertyList) {
-            BundlePropertyListView(url: application.url, name: application.url.lastPathComponent,
-                                   session: session, dismiss: { isShowingPropertyList = false })
+            BundlePropertyListView(url: application?.url ?? report.root.url,
+                                   name: application?.url.lastPathComponent ?? report.root.url.lastPathComponent,
+                                   session: session, dismiss: { isShowingPropertyList = false },
+                                   downloadedList: downloadedPropertyList, downloaded: downloaded)
                 .frame(width: 820, height: 680)
         }
         // Asked for from the toolbar, run here, because this is the pane that already knows how
@@ -87,7 +94,7 @@ struct BundleView: View {
         .onAppear { honourPendingComparison() }
         .onChange(of: store.pendingComparison) { _, _ in honourPendingComparison() }
         .sheet(isPresented: $isShowingComparison) {
-            if let anatomy = session.anatomy {
+            if let anatomy = displayedAnatomy {
                 BundleComparisonView(anatomy: anatomy, dismiss: { isShowingComparison = false })
                     .frame(width: 900, height: 720)
             }
@@ -95,13 +102,13 @@ struct BundleView: View {
         .fileExporter(isPresented: $isExportingMarkdown,
                       document: TextDocument(text: session.anatomy.map(BundleExport.markdown) ?? ""),
                       contentType: .plainText,
-                      defaultFilename: "\(application.url.deletingPathExtension().lastPathComponent) bundle") { _ in }
+                      defaultFilename: "\(application?.url.deletingPathExtension().lastPathComponent ?? "Downloaded") bundle") { _ in }
         .fileExporter(isPresented: $isExportingJSON,
                       document: TextDocument(text: session.anatomy.flatMap { try? BundleExport.json($0) } ?? ""),
                       contentType: .json,
-                      defaultFilename: "\(application.url.deletingPathExtension().lastPathComponent) bundle") { _ in }
+                      defaultFilename: "\(application?.url.deletingPathExtension().lastPathComponent ?? "Downloaded") bundle") { _ in }
         .task(id: "\(report.inspectedAt.timeIntervalSince1970):\(signature?.inspectedAt.timeIntervalSince1970 ?? 0)") {
-            await session.analyze(report: report, signature: signature)
+            if !downloaded { await session.analyze(report: report, signature: signature) }
         }
     }
 
@@ -158,8 +165,8 @@ struct BundleView: View {
     private func location(_ anatomy: BundleAnatomy) -> some View {
         GroupBox("Location") {
             VStack(alignment: .leading, spacing: 12) {
-                LabeledContent("Path") {
-                    Text(anatomy.url.path).textSelection(.enabled)
+                LabeledContent(downloaded ? "Archive member" : "Path") {
+                    Text(downloaded ? String(anatomy.url.path.drop(while: { $0 == "/" })) : anatomy.url.path).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 LabeledContent("Bundle Root", value: anatomy.url.lastPathComponent)
@@ -179,7 +186,7 @@ struct BundleView: View {
                     HStack(alignment: .top, spacing: 10) {
                         // Drawn from the file the bundle ships, not from the system's cached
                         // rendering — the two can disagree, and only one of them is the bundle.
-                        if let iconPath = anatomy.iconPath,
+                        if !downloaded, let iconPath = anatomy.iconPath,
                            let image = NSImage(contentsOf: anatomy.url.appendingPathComponent(iconPath)) {
                             Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
                                 .frame(width: 40, height: 40)
@@ -208,6 +215,7 @@ struct BundleView: View {
                         }
                     }
                 }
+                if !downloaded {
                 HStack(spacing: 10) {
                     Button("Show in Finder", systemImage: "folder") {
                         NSWorkspace.shared.activateFileViewerSelecting([anatomy.url])
@@ -217,8 +225,9 @@ struct BundleView: View {
                     }
                 }
                 .buttonStyle(.bordered).controlSize(.small).padding(.top, 2)
+                }
                 HStack(spacing: 10) {
-                    Button("Copy Path") { copy(anatomy.url.path) }
+                    Button("Copy Path") { copy(downloaded ? String(anatomy.url.path.drop(while: { $0 == "/" })) : anatomy.url.path) }
                     Button("Copy Bundle Identifier") { copy(anatomy.identity.bundleIdentifier ?? "") }
                         .disabled(anatomy.identity.bundleIdentifier == nil)
                 }
@@ -356,6 +365,17 @@ struct BundleView: View {
                     Text(signature.distribution.explanation)
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                } else if downloaded, let seal = downloadedSignature {
+                    LabeledContent("Signature", value: seal.statusLabel)
+                    LabeledContent("Signature Type", value: seal.signatureType.rawValue)
+                    LabeledContent("Team Identifier", value: seal.teamIdentifier ?? "None")
+                    LabeledContent("Hardened Runtime", value: seal.hardenedRuntime.rawValue)
+                    LabeledContent("Sandboxed", value: seal.sandbox.rawValue)
+                    LabeledContent("Entitlements", value: "\(seal.entitlements.count) keys")
+                    Text("Local checks on the downloaded bundle. Notarization, online trust and installed state are unavailable.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if downloaded {
+                    Text("Local signature evidence unavailable for this downloaded copy.").foregroundStyle(.secondary)
                 } else {
                     Text("The signature has not been read yet. This section covers the outer bundle only; each embedded component has its own signature, shown in the Code Signature inspector.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -542,7 +562,7 @@ struct BundleView: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 ForEach(anatomy.duplicates) { duplicate in
-                    DuplicateRow(duplicate: duplicate, bundleURL: anatomy.url)
+                    DuplicateRow(duplicate: duplicate, bundleURL: anatomy.url, downloaded: downloaded)
                 }
             }
             .font(.callout).padding(.vertical, 10)
@@ -649,6 +669,8 @@ struct BundleView: View {
             }
             HStack(spacing: 10) {
                 Button("Raw Info.plist…", systemImage: "doc.text.magnifyingglass") { isShowingPropertyList = true }
+                    .disabled(downloaded && downloadedPropertyList == nil)
+                if !downloaded {
                 Button("Compare Bundles…", systemImage: "arrow.left.arrow.right") { isShowingComparison = true }
                 Menu {
                     Button("Bundle Report as Markdown…", systemImage: "doc.richtext") { isExportingMarkdown = true }
@@ -661,6 +683,7 @@ struct BundleView: View {
                     Label("Export", systemImage: "square.and.arrow.up")
                 }
                 .menuStyle(.button).fixedSize()
+                }
             }
             .buttonStyle(.bordered).controlSize(.small)
         }
@@ -721,6 +744,7 @@ struct BundleView: View {
 private struct DuplicateRow: View {
     let duplicate: BundleDuplicate
     let bundleURL: URL
+    var downloaded = false
 
     @State private var identical: Bool?
     @State private var isComparing = false
@@ -750,8 +774,8 @@ private struct DuplicateRow: View {
                 Text("and \(duplicate.paths.count - 6) more").font(.caption).foregroundStyle(.secondary)
             }
             HStack(spacing: 8) {
-                Button("Compare Bytes", systemImage: "equal.square") { compare() }
-                    .disabled(isComparing || identical != nil)
+                if !downloaded { Button("Compare Bytes", systemImage: "equal.square") { compare() }
+                    .disabled(isComparing || identical != nil) }
                 if isComparing { ProgressView().controlSize(.small) }
                 if let identical {
                     Label(identical ? "Every copy holds the same bytes" : "The copies differ",
@@ -766,6 +790,7 @@ private struct DuplicateRow: View {
     }
 
     private func compare() {
+        guard !downloaded else { return }
         isComparing = true
         let urls = duplicate.paths.map { bundleURL.appendingPathComponent($0) }
         Task.detached(priority: .userInitiated) {

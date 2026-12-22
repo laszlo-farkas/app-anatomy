@@ -530,3 +530,17 @@ struct PrivacyInspection: Sendable, Equatable {
         components.first { $0.path == path }?.name ?? path
     }
 }
+
+
+extension PrivacyInspection {
+    func archivePresentation(memberPath: String) -> PrivacyInspection {
+        var address = URLComponents()
+        address.scheme = "app-anatomy-archive"
+        address.path = "/" + memberPath
+        return PrivacyInspection(url: address.url ?? URL(string: "app-anatomy-archive:unavailable")!,
+            name: name, bundleIdentifier: bundleIdentifier, version: version, categories: categories,
+            components: components, manifests: manifests, aggregate: aggregate, observations: observations,
+            evidence: evidence, issues: issues.map { $0.replacingOccurrences(of: url.path, with: memberPath) },
+            truncated: truncated, inspectedAt: inspectedAt)
+    }
+}

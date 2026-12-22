@@ -76,3 +76,14 @@ protocol PrivacyCapabilitySource: Sendable {
 struct SignatureCapabilitySource: PrivacyCapabilitySource {
     func entitlements(at url: URL) -> [Entitlement] { SecurityInspector.entitlements(at: url) }
 }
+
+
+/// Downloaded items never consult provider state for an installed app with
+/// the same identifier, even if a future platform exposes that capability.
+struct DownloadedPrivacyPermissionProvider: PrivacyPermissionProviding {
+    func permission(for category: PrivacyCategory, bundleIdentifier: String?, now: Date) -> PrivacyPermission {
+        PrivacyPermission(category: category, state: .unavailable, source: .unavailable,
+            checkedAt: now, evidence: [.init(kind: .permission, source: .unavailable, location: nil,
+                key: nil, value: nil, detail: "Not available for a downloaded app. No installed-app permission was consulted.")])
+    }
+}

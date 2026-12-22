@@ -21,6 +21,14 @@ struct CodeSignatureView: View {
     var dismiss: (() -> Void)?
     /// Takes the reader to the Entitlements section, where the full list lives.
     var showEntitlements: (() -> Void)?
+    /// A snapshot uses the same native presentation but must never read
+    /// temporary paths, record history, compare, or contact the network.
+    var downloaded: Bool = false
+    var downloadedSignature: CodeSignatureAnatomy? = nil
+    var downloadedFailure: String? = nil
+    private var displayedAnatomy: CodeSignatureAnatomy? {
+        downloaded ? downloadedSignature : session.anatomy
+    }
 
     enum Section: String, CaseIterable {
         case overview = "Overview", identity = "Identity", requirements = "Requirements"
@@ -38,7 +46,7 @@ struct CodeSignatureView: View {
             header
             Divider()
             Picker("Section", selection: $section) {
-                ForEach(Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(downloaded ? Section.allCases.filter { $0 != .history } : Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden()
             .padding(.horizontal, 20).padding(.vertical, 10)
@@ -60,12 +68,12 @@ struct CodeSignatureView: View {
                 SignatureComparisonView(comparison: comparison) { self.comparison = nil }
             }
         }
-        .task(id: "\(url.path):\(revision)") { await session.inspect(url, refresh: revision > 0) }
+        .task(id: "\(url.path):\(revision)") { if !downloaded { await session.inspect(url, refresh: revision > 0) } }
     }
 
     @ViewBuilder
     private var content: some View {
-        if let anatomy = session.anatomy {
+        if let anatomy = displayedAnatomy {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     switch section {
@@ -73,7 +81,7 @@ struct CodeSignatureView: View {
                     case .identity: identity(anatomy)
                     case .requirements: requirements(anatomy)
                     case .nested: nested(anatomy)
-                    case .history: history(anatomy)
+                    case .history: if !downloaded { history(anatomy) }
                     case .advanced: advanced(anatomy)
                     }
                 }
@@ -87,7 +95,7 @@ struct CodeSignatureView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ContentUnavailableView("Signature Unavailable", systemImage: "seal",
-                                   description: Text(session.failure ?? "Check again to retry."))
+                                   description: Text(downloaded ? (downloadedFailure ?? "Original signing metadata could not be verified in this download.") : (session.failure ?? "Check again to retry.")))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -96,22 +104,24 @@ struct CodeSignatureView: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: session.anatomy?.statusSymbol ?? "seal")
+            Image(systemName: displayedAnatomy?.statusSymbol ?? "seal")
                 .font(.title2).foregroundStyle(.secondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(.headline)
-                if let anatomy = session.anatomy {
+                if let anatomy = displayedAnatomy {
                     Text("\(anatomy.statusLabel) · \(anatomy.signatureType.rawValue)")
                         .font(.callout).foregroundStyle(.secondary)
                 } else {
-                    Text(url.path).font(.callout).foregroundStyle(.secondary)
+                    Text(downloaded ? "Downloaded app" : url.path).font(.callout).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                 }
             }
             Spacer(minLength: 0)
-            if session.anatomy != nil { exportMenu }
-            Button("Check Again", systemImage: "arrow.clockwise") { revision += 1 }
-                .buttonStyle(.glass).disabled(session.isAnalysing)
+            if !downloaded {
+                if displayedAnatomy != nil { exportMenu }
+                Button("Check Again", systemImage: "arrow.clockwise") { revision += 1 }
+                    .buttonStyle(.glass).disabled(session.isAnalysing)
+            }
             if let dismiss {
                 Button("Done") { dismiss() }.buttonStyle(.glassProminent)
             }
@@ -122,7 +132,7 @@ struct CodeSignatureView: View {
     /// The report as text, and the comparison that needs a second build to exist.
     @ViewBuilder
     private var exportMenu: some View {
-        if let anatomy = session.anatomy {
+        if let anatomy = displayedAnatomy {
             Menu {
                 Button("Copy Summary") { copy(CodeSignatureExport.summary(anatomy)) }
                 Button("Copy as Markdown") { copy(CodeSignatureExport.markdown(anatomy)) }
@@ -148,7 +158,7 @@ struct CodeSignatureView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            if let anatomy = session.anatomy {
+            if let anatomy = displayedAnatomy {
                 Text("\(session.isCached ? "Snapshot from" : "Checked") \(anatomy.inspectedAt.formatted(date: .abbreviated, time: .standard))")
             }
             if session.isCheckingNestedCode {
@@ -161,7 +171,8 @@ struct CodeSignatureView: View {
             }
             Spacer(minLength: 0)
             // The detail pane carries its own status bar; repeating it there would be noise.
-            if dismiss != nil { Text("Local check only · read-only") }
+            if downloaded { Text("Downloaded snapshot · Local check only · Read-only") }
+            else if dismiss != nil { Text("Local check only · read-only") }
         }
         .font(.caption).foregroundStyle(.secondary)
         .padding(.horizontal, 20).padding(.vertical, 8)
@@ -180,7 +191,7 @@ struct CodeSignatureView: View {
                 LabeledContent("Team ID") {
                     HStack(spacing: 8) {
                         Text(anatomy.teamIdentifier ?? "None")
-                        if let team = anatomy.teamIdentifier {
+                        if !downloaded, let team = anatomy.teamIdentifier {
                             // Everything in this application that the same team vouches for,
                             // which is a question about the whole app and not about one seal.
                             Button("Show Relationships") {
@@ -391,13 +402,14 @@ struct CodeSignatureView: View {
                 }
                 Text("\(anatomy.gatekeeper.verdict.explanation) A valid signature is not a Gatekeeper verdict: Gatekeeper weighs quarantine, notarization and local policy that the signature says nothing about.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 10) {
+                if downloaded { Text("Not assessed for this downloaded snapshot.").font(.caption).foregroundStyle(.secondary) }
+                else { HStack(spacing: 10) {
                     Button("Assess with Gatekeeper", systemImage: "shield") {
                         Task { await session.checkGatekeeper() }
                     }
                     .buttonStyle(.glass).disabled(session.isCheckingGatekeeper)
                     if session.isCheckingGatekeeper { ProgressView().controlSize(.small) }
-                }
+                } }
             }
             .padding(8).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -419,14 +431,15 @@ struct CodeSignatureView: View {
                 }
                 Text("\(anatomy.onlineTrust.verdict.explanation) Everything else App Anatomy reports is read from this Mac. Whether a certificate has since been revoked is held by the authority that issued it, so this check — and only this check — contacts them.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 10) {
+                if downloaded { Text("No online checks performed for downloaded snapshots.").font(.caption).foregroundStyle(.secondary) }
+                else { HStack(spacing: 10) {
                     Button("Check Revocation Online", systemImage: "network") {
                         Task { await session.checkOnlineTrust() }
                     }
                     .buttonStyle(.glass)
                     .disabled(session.isCheckingOnlineTrust || anatomy.certificates.isEmpty)
                     if session.isCheckingOnlineTrust { ProgressView().controlSize(.small) }
-                }
+                } }
                 if anatomy.certificates.isEmpty {
                     Text("There is no certificate chain here to check.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -490,7 +503,7 @@ struct CodeSignatureView: View {
                 .font(.callout).padding(8).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        GroupBox("Compare") {
+        if !downloaded { GroupBox("Compare") {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Put this signature beside another build of the same application — an older copy, or one from a different download — and see which of the identity, the protections and the entitlements moved.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -498,6 +511,7 @@ struct CodeSignatureView: View {
                     .buttonStyle(.glass)
             }
             .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+        }
         }
     }
 
@@ -523,12 +537,13 @@ struct CodeSignatureView: View {
     }
 
     private func honourPendingComparison() {
-        guard store.pendingComparison == .signatures, dismiss == nil else { return }
+        guard !downloaded, store.pendingComparison == .signatures, dismiss == nil else { return }
         store.pendingComparison = nil
         compare()
     }
 
     private func compare() {
+        guard !downloaded else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = true

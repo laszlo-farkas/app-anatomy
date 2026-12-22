@@ -20,6 +20,16 @@ import Security
 struct CodeSignatureAnalyzer: Sendable {
     /// The most nested components one bundle will be enumerated for.
     var nestedLimit = 200
+    /// For an uninstalled bundle on a validated private read-only mount.
+    var inspectionRoot: URL? = nil
+    private static let noNetworkFlag = SecCSFlags.noNetworkAccess.rawValue
+    private var offlineFlags: UInt32 {
+        inspectionRoot == nil ? 0 : Self.noNetworkFlag
+    }
+    private func allowed(_ url: URL) -> Bool {
+        guard let inspectionRoot else { return true }
+        return MachODependencyResolver.contained(url, in: inspectionRoot)
+    }
 
     // MARK: - Entry points
 
@@ -27,6 +37,7 @@ struct CodeSignatureAnalyzer: Sendable {
     /// separately.
     func analyze(at url: URL, now: Date = Date()) throws -> CodeSignatureAnatomy {
         try Task.checkCancellation()
+        guard allowed(url) else { throw CocoaError(.fileReadNoPermission) }
         let name = url.lastPathComponent
         var code: SecStaticCode?
         let created = SecStaticCodeCreateWithPath(url.standardizedFileURL as CFURL, [], &code)
@@ -126,6 +137,7 @@ struct CodeSignatureAnalyzer: Sendable {
             do {
                 // Matching against the hash the system reported is what keeps the numbers below
                 // describing the same slice as everything else on screen.
+                guard allowed(executable) else { throw CocoaError(.fileReadNoPermission) }
                 let read = try CodeDirectoryReader.read(at: executable, matching: cdHash)
                 directories = read.directories
                 directoryArchitecture = read.architecture
@@ -190,7 +202,7 @@ struct CodeSignatureAnalyzer: Sendable {
         let requirementOutcome: SignatureVerification.Outcome = isUnsigned ? .notChecked
             : (designated == nil ? .unavailable : satisfiesDesignated(code))
 
-        let distribution = isUnsigned ? CodeSignature.Distribution.unknown : Self.distribution(of: code)
+        let distribution = isUnsigned || inspectionRoot != nil ? CodeSignature.Distribution.unknown : Self.distribution(of: code)
         let ticket = stapledTicket(at: url, isBundle: isBundle)
         if ticket == .yes {
             evidence.append(.init(source: .bundle, subject: "Stapled notarization ticket present",
@@ -241,6 +253,7 @@ struct CodeSignatureAnalyzer: Sendable {
     /// still examined, and whatever the signature says about it is reported as it stands.
     func nestedCode(of url: URL, teamIdentifier: String?) throws
         -> (components: [NestedCodeSignature], nonCode: [String], issue: String?) {
+        guard allowed(url) else { throw CocoaError(.fileReadNoPermission) }
         var mainExecutable: URL?
         var code: SecStaticCode?
         if SecStaticCodeCreateWithPath(url.standardizedFileURL as CFURL, [], &code) == errSecSuccess, let code {
@@ -249,11 +262,13 @@ struct CodeSignatureAnalyzer: Sendable {
                 mainExecutable = (dictionary as? [String: Any])?[kSecCodeInfoMainExecutable as String] as? URL
             }
         }
+        if let mainExecutable, !allowed(mainExecutable) { throw CocoaError(.fileReadNoPermission) }
         let found = NestedCodeScanner.scan(bundle: url, mainExecutable: mainExecutable, limit: nestedLimit)
         var result: [NestedCodeSignature] = []
         var nonCode: [String] = []
         for component in found.components {
             try Task.checkCancellation()
+            guard allowed(component.url) else { throw CocoaError(.fileReadNoPermission) }
             guard component.bearsCode != .no else {
                 nonCode.append(component.path)
                 continue
@@ -378,7 +393,7 @@ struct CodeSignatureAnalyzer: Sendable {
         var error: Unmanaged<CFError>?
         // The system API is synchronous and cannot be interrupted; a cancelled inspection
         // discards the result rather than stopping the call.
-        let status = SecStaticCodeCheckValidityWithErrors(code, SecCSFlags(rawValue: flags), nil, &error)
+        let status = SecStaticCodeCheckValidityWithErrors(code, SecCSFlags(rawValue: flags | offlineFlags), nil, &error)
         let value = error?.takeRetainedValue()
         switch status {
         case errSecSuccess: return Verification(outcome: .passed, status: status, error: nil)
@@ -509,7 +524,7 @@ struct CodeSignatureAnalyzer: Sendable {
                                certificates: [SecCertificate], evidence: inout [SignatureEvidence]) -> SignatureType {
         if unsigned { return .unsigned }
         if adHoc { return .adHoc }
-        if Self.satisfies(code, "anchor apple") == true {
+        if Self.satisfies(code, "anchor apple", offline: inspectionRoot != nil) == true {
             evidence.append(.init(source: .requirement, subject: "Apple system code",
                                   detail: "Satisfies the requirement anchor apple."))
             return .appleSystem
@@ -526,7 +541,7 @@ struct CodeSignatureAnalyzer: Sendable {
         ]
         for (oid, type) in markers {
             let requirement = "anchor apple generic and certificate leaf[field.\(oid)]"
-            if Self.satisfies(code, requirement) == true {
+            if Self.satisfies(code, requirement, offline: inspectionRoot != nil) == true {
                 evidence.append(.init(source: .requirement, subject: "\(type.rawValue) signature",
                                       detail: "Satisfies \(requirement)."))
                 return type
@@ -589,7 +604,7 @@ struct CodeSignatureAnalyzer: Sendable {
         var requirement: SecRequirement?
         guard SecCodeCopyDesignatedRequirement(code, [], &requirement) == errSecSuccess,
               let requirement else { return .unavailable }
-        switch SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSBasicValidateOnly), requirement) {
+        switch SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSBasicValidateOnly | offlineFlags), requirement) {
         case errSecSuccess: return .passed
         case errSecCSReqFailed: return .failed
         default: return .unavailable
@@ -736,11 +751,11 @@ struct CodeSignatureAnalyzer: Sendable {
     }
 
     /// `nil` when the question could not be asked, rather than a false negative.
-    static func satisfies(_ code: SecStaticCode, _ requirement: String) -> Bool? {
+    static func satisfies(_ code: SecStaticCode, _ requirement: String, offline: Bool = false) -> Bool? {
         var parsed: SecRequirement?
         guard SecRequirementCreateWithString(requirement as CFString, [], &parsed) == errSecSuccess,
               let parsed else { return nil }
-        switch SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSBasicValidateOnly), parsed) {
+        switch SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSBasicValidateOnly | (offline ? Self.noNetworkFlag : 0)), parsed) {
         case errSecSuccess: return true
         case errSecCSReqFailed, errSecCSUnsigned: return false
         default: return nil
@@ -844,13 +859,33 @@ extension CodeSignatureAnatomy {
                     verification: updated, onlineTrust: check)
     }
 
+    func archivePresentation(memberPath: String) -> CodeSignatureAnatomy {
+        let base = url.path
+        func redact(_ value: String) -> String { value.replacingOccurrences(of: base, with: memberPath) }
+        func address(_ relative: String) -> URL {
+            var value = URLComponents()
+            value.scheme = "app-anatomy-archive"
+            value.path = "/" + memberPath + (relative.isEmpty ? "" : "/" + relative)
+            return value.url ?? URL(string: "app-anatomy-archive:unavailable")!
+        }
+        let components = nestedCode.map { old in
+            NestedCodeSignature(path: old.path, url: address(old.path), componentType: old.componentType,
+                signature: old.signature, signatureType: old.signatureType,
+                teamIdentifier: old.teamIdentifier, signerName: old.signerName, identifier: old.identifier,
+                relationship: old.relationship, issue: old.issue.map(redact))
+        }
+        return copy(nestedCode: components, nestedCodeIssue: nestedCodeIssue.map(redact),
+                    nonCode: nonCodeComponents, observations: observations, verification: verification,
+                    archiveURL: address(""))
+    }
+
     private func copy(nestedCode components: [NestedCodeSignature], nestedCodeIssue issue: String?,
                       nonCode: [String] = [],
                       observations: [SignatureObservation], verification: SignatureVerification,
                       gatekeeper: GatekeeperAssessment? = nil,
-                      onlineTrust: OnlineTrustCheck? = nil) -> CodeSignatureAnatomy {
+                      onlineTrust: OnlineTrustCheck? = nil, archiveURL: URL? = nil) -> CodeSignatureAnatomy {
         CodeSignatureAnatomy(
-            url: url, name: name, signature: signature, signatureType: signatureType,
+            url: archiveURL ?? url, name: name, signature: signature, signatureType: signatureType,
             signingIdentifier: signingIdentifier, bundleIdentifier: bundleIdentifier,
             bundleVersion: bundleVersion,
             teamIdentifier: teamIdentifier, signer: signer, certificates: certificates,

@@ -82,7 +82,10 @@ struct MachOInspector {
     ///
     /// Dependencies are resolved against the bundle the binary sits in, so an install name that
     /// begins with `@rpath` can be reported as the file it actually reaches.
-    static func details(at url: URL) throws -> MachOBinary {
+    static func details(at url: URL, inspectionRoot: URL? = nil) throws -> MachOBinary {
+        if let inspectionRoot, !MachODependencyResolver.contained(url, in: inspectionRoot) {
+            throw CocoaError(.fileReadNoPermission)
+        }
         let fileSize = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         let inspected = try header(at: url)
         guard !inspected.isStaticArchive, !inspected.architectures.isEmpty else {
@@ -92,7 +95,7 @@ struct MachOInspector {
         defer { try? handle.close() }
         let length = try handle.seekToEnd()
         let regions = try regions(in: handle, length: length)
-        let resolver = MachODependencyResolver(binary: url)
+        let resolver = MachODependencyResolver(binary: url, inspectionRoot: inspectionRoot)
         var slices: [MachOBinary.Slice] = []
         for region in regions.ranges {
             try Task.checkCancellation()

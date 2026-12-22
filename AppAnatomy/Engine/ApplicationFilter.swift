@@ -1,7 +1,7 @@
 import Foundation
 
 enum ApplicationScope: Hashable, Sendable {
-    case all, system, user, recent, watchlist, running, uninstall, category(String)
+    case all, system, user, recent, watchlist, running, uninstall, downloads, category(String)
     var title: String {
         switch self {
         case .all: "Applications"
@@ -11,6 +11,7 @@ enum ApplicationScope: Hashable, Sendable {
         case .watchlist: "Watchlist"
         case .running: "Running Apps"
         case .uninstall: "Uninstall Helper"
+        case .downloads: "Downloads"
         case .category(let category): Self.categoryTitle(category)
         }
     }
@@ -41,6 +42,7 @@ struct ApplicationFilter {
             case .running: matches = running.contains(app.canonicalPath)
             // The helper is a way into the leftover view, not a narrower library.
             case .uninstall: matches = true
+            case .downloads: matches = false
             case .category(let category): matches = app.category == category
             }
             return matches && (query.isEmpty || app.matchesSearch(query))

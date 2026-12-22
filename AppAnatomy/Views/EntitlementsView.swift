@@ -18,11 +18,13 @@ import SwiftUI
 /// There is no score and no red. The vocabulary is Enabled, Disabled, Present, Not Present,
 /// Configured and Unknown — never Safe, never Dangerous.
 struct EntitlementsView: View {
-    let application: InstalledApplication
+    let application: InstalledApplication?
     let signature: CodeSignature?
     let session: EntitlementsSession
     /// Takes the reader back to the Code Signature section, which is where these came from.
     var showCodeSignature: (() -> Void)?
+    var downloaded = false
+    var downloadedInspection: EntitlementsInspection? = nil
 
     @Environment(ApplicationStore.self) private var store
 
@@ -68,7 +70,7 @@ struct EntitlementsView: View {
 
     var body: some View {
         Group {
-            if let inspection = session.inspection {
+            if let inspection = downloaded ? downloadedInspection : session.inspection {
                 VStack(alignment: .leading, spacing: 0) {
                     header(inspection)
                     Divider()
@@ -87,7 +89,7 @@ struct EntitlementsView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ContentUnavailableView("Entitlements Unavailable", systemImage: "key.horizontal",
-                                       description: Text(session.failure ?? "Inspect the application again to retry."))
+                                       description: Text(downloaded ? "Verified signature metadata is unavailable for this downloaded copy." : (session.failure ?? "Inspect the application again to retry.")))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -95,8 +97,8 @@ struct EntitlementsView: View {
         .sheet(isPresented: Binding(get: { comparison != nil }, set: { if !$0 { comparison = nil } })) {
             if let comparison { comparisonSheet(comparison) }
         }
-        .task(id: "\(application.id.path):\(signature == nil ? "unsigned" : "signed")") {
-            await session.inspect(application.url, signature: signature)
+        .task(id: "\(application?.id.path ?? "downloaded"):\(signature == nil ? "unsigned" : "signed")") {
+            if !downloaded, let application { await session.inspect(application.url, signature: signature) }
         }
     }
 
@@ -119,7 +121,7 @@ struct EntitlementsView: View {
             }
             Spacer(minLength: 0)
             componentPicker(inspection)
-            exportMenu(inspection)
+            if !downloaded { exportMenu(inspection) }
         }
         .padding(.horizontal, 20).padding(.vertical, 14)
     }
@@ -869,7 +871,7 @@ struct EntitlementsView: View {
                             // A shared identifier read as a shape: the group in the middle and
                             // everything that names it around it, which is what the question
                             // "who else is in this group?" is actually asking.
-                            if let type = Self.anatomyType(of: kind) {
+                            if !downloaded, let type = Self.anatomyType(of: kind) {
                                 Button("Show Members", systemImage: "point.3.connected.trianglepath.dotted") {
                                     store.showInAnatomy(.members(of: relationship.identifier, type: type))
                                 }
@@ -1091,6 +1093,7 @@ struct EntitlementsView: View {
     }
 
     private func compare(_ inspection: EntitlementsInspection) {
+        guard !downloaded else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = true

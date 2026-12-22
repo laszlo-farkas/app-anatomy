@@ -866,3 +866,32 @@ struct BundleObservation: Sendable, Identifiable {
         }
     }
 }
+
+
+extension BundleAnatomy {
+    /// A snapshot never exposes a filesystem path for a detached archive.
+    func archivePresentation(memberPath: String) -> BundleAnatomy {
+        var address = URLComponents()
+        address.scheme = "app-anatomy-archive"
+        address.path = "/" + memberPath
+        let root = address.url ?? URL(string: "app-anatomy-archive:unavailable")!
+        func project(_ component: BundleComponent) -> BundleComponent {
+            BundleComponent(id: component.id, url: root.appendingPathComponent(component.id),
+                name: component.name, type: component.type, role: component.role,
+                bundleIdentifier: component.bundleIdentifier, version: component.version,
+                executableName: component.executableName, extensionPoint: component.extensionPoint,
+                parentID: component.parentID, bytes: component.bytes, architectures: component.architectures,
+                declaredMinimumSystem: component.declaredMinimumSystem, builtMinimumSystem: component.builtMinimumSystem,
+                carriesPrivacyManifest: component.carriesPrivacyManifest, location: component.location,
+                modifiedAt: component.modifiedAt, signing: component.signing)
+        }
+        let base = url.path
+        return BundleAnatomy(url: root, kind: kind, identity: identity, metadata: metadata,
+            metadataIssue: metadataIssue.map { $0.replacingOccurrences(of: base, with: memberPath) },
+            mainExecutable: mainExecutable.map(project), components: components.map(project),
+            directories: directories, resources: resources, observations: observations, relationships: relationships,
+            runtimes: runtimes, duplicates: duplicates, scripts: scripts, iconPath: iconPath,
+            totalBytes: totalBytes, fileCount: fileCount,
+            issues: issues.map { $0.replacingOccurrences(of: base, with: memberPath) }, inspectedAt: inspectedAt, deployment: deployment)
+    }
+}

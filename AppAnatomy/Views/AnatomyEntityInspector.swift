@@ -16,6 +16,7 @@ struct AnatomyEntityInspector: View {
     let focus: (AnatomyEntity.ID) -> Void
     /// Reveals the matching component in the Contents and Components lists, where there is one.
     let reveal: (String) -> Void
+    var allowsReveal = true
 
     var body: some View {
         ScrollView {
@@ -67,7 +68,7 @@ struct AnatomyEntityInspector: View {
         HStack(spacing: 8) {
             Button("Focus", systemImage: "scope") { focus(entity.id) }
                 .help("Show only this component and what it is connected to")
-            if let componentID = entity.componentID, componentID != "." {
+            if allowsReveal, let componentID = entity.componentID, componentID != "." {
                 Button("Reveal", systemImage: "list.bullet.indent") { reveal(componentID) }
                     .help("Select this component in the Contents and Components lists")
             }

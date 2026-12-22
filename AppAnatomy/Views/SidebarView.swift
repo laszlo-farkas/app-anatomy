@@ -14,6 +14,7 @@ struct SidebarView: View {
                 destination(.recent, "clock")
                 destination(.watchlist, "star")
                 destination(.running, "bolt")
+                destination(.downloads, "arrow.down.circle")
                 // A library-wide destination that opens each app on its leftover files.
                 Label("Uninstall Helper", systemImage: "trash")
                     .tag(ApplicationScope.uninstall)
@@ -70,6 +71,6 @@ struct SidebarView: View {
         return Label(scope.title, systemImage: symbol)
             .badge(count == 0 ? 0 : count)
             .tag(scope)
-            .accessibilityLabel(count == 0 ? scope.title : "\(scope.title), \(count) applications")
+            .accessibilityLabel(count == 0 ? scope.title : "\(scope.title), \(count) \(scope == .downloads ? "archives" : "applications")")
     }
 }

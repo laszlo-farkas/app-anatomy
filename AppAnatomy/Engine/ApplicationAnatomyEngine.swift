@@ -54,11 +54,16 @@ struct ApplicationAnatomyEngine: Sendable {
     /// resolves onto entities that already have names, paths and identifiers, so a stub the
     /// Mach-O analyzer emits for a framework lands on the framework rather than creating a
     /// second one that later has to be reconciled.
-    func assemble(_ inputs: Inputs) -> ApplicationAnatomy {
+    func assemble(_ inputs: Inputs, downloadedRoot: URL? = nil, originalMetadata: Bool = false) -> ApplicationAnatomy {
         var builder = ApplicationAnatomyBuilder(application: identity(from: inputs))
 
         if let bundle = inputs.bundle {
-            builder.add(BundleAnatomyContributor(bundle).facts())
+            var facts = BundleAnatomyContributor(bundle, inspectionRoot: downloadedRoot).facts()
+            if downloadedRoot != nil && !originalMetadata {
+                facts.state = .partial
+                facts.issues.append("File bytes and structure are inspected; original executable modes, resource forks and extended attributes are not yet restored.")
+            }
+            builder.add(facts)
         } else if let failure = inputs.bundleFailure {
             builder.add(.failed(.bundle, failure))
         } else {
@@ -78,9 +83,18 @@ struct ApplicationAnatomyEngine: Sendable {
                            teamIdentifier: signature.teamIdentifier,
                            bundleIdentifier: signature.bundleIdentifier,
                            version: signature.bundleVersion)
-            builder.add(CodeSignatureAnatomyContributor(signature, applicationPath: url.canonicalPath).facts())
+            var facts = CodeSignatureAnatomyContributor(signature, applicationPath: url.canonicalPath).facts()
+            if downloadedRoot != nil {
+                if facts.state == .complete { facts.state = .partial }
+                if !originalMetadata { facts.issues.append("Verified extracted bundle bytes, not a verdict about the original container or installation result.") }
+                facts.issues.append("Local code and resource verification only; online trust, revocation and Gatekeeper are not checked.")
+            }
+            builder.add(facts)
         } else if let failure = inputs.signatureFailure {
             builder.add(.failed(.codeSignature, failure))
+        } else if downloadedRoot != nil {
+            builder.add(.init(analyzer: .codeSignature, state: .unavailable,
+                              issues: ["Original archive signing metadata is not fully reconstructed. No signature validity verdict."]))
         } else {
             builder.expect(.codeSignature)
         }
@@ -89,12 +103,20 @@ struct ApplicationAnatomyEngine: Sendable {
             builder.add(EntitlementsAnatomyContributor(entitlements, applicationURL: url).facts())
         } else if let failure = inputs.entitlementsFailure {
             builder.add(.failed(.entitlements, failure))
+        } else if downloadedRoot != nil {
+            builder.add(.init(analyzer: .entitlements, state: .unavailable,
+                              issues: ["Signature metadata is not yet available for this staged copy."]))
         } else {
             builder.expect(.entitlements)
         }
 
         if let privacy = inputs.privacy {
-            builder.add(PrivacyAnatomyContributor(privacy, applicationURL: url).facts())
+            var facts = PrivacyAnatomyContributor(privacy, applicationURL: url).facts()
+            if downloadedRoot != nil {
+                facts.state = .partial
+                facts.issues.append(inputs.signature == nil ? "Only declarations and privacy manifests are inspected; grant decisions, capabilities and live activity are unavailable." : "Declarations, signing capabilities and privacy manifests are inspected; actual grant decisions and live activity are unavailable.")
+            }
+            builder.add(facts)
         } else if let failure = inputs.privacyFailure {
             builder.add(.failed(.privacy, failure))
         } else {
@@ -105,6 +127,9 @@ struct ApplicationAnatomyEngine: Sendable {
             builder.add(UninstallAnatomyContributor(uninstall, applicationURL: url).facts())
         } else if let failure = inputs.uninstallFailure {
             builder.add(.failed(.uninstall, failure))
+        } else if downloadedRoot != nil {
+            builder.add(.init(analyzer: .uninstall, state: .unavailable,
+                              issues: ["Installed application data is not inspected for a download."]))
         } else {
             builder.expect(.uninstall)
         }
@@ -133,6 +158,93 @@ struct ApplicationAnatomyEngine: Sendable {
             bytes: inputs.bundle?.totalBytes,
             signingIdentity: inputs.bundle?.identity.signingIdentifier,
             teamIdentifier: inputs.bundle?.identity.teamIdentifier)
+    }
+
+    /// Reuse the installed-app contributors against a verified, privately
+    /// staged bundle, never consult its installed twin, live state or an
+    /// executable path outside the staged application. Incomplete metadata
+    /// stays unavailable instead of creating a signature or entitlement claim.
+    /// The caller must keep the staged tree alive throughout this operation.
+    struct DownloadedSnapshot: Sendable {
+        let anatomy: ApplicationAnatomy
+        let signature: CodeSignatureAnatomy?
+        let signatureFailure: String?
+        let report: AnatomyReport
+        let entitlements: EntitlementsInspection?
+        let privacy: PrivacyInspection?
+        let bundle: BundleAnatomy?
+        let propertyList: BundlePropertyList?
+    }
+
+    func inspectDownloadedBundle(originalMetadata: Bool = false, expandedMetadata: Bool = false) async throws -> ApplicationAnatomy {
+        try await inspectDownloadedSnapshot(originalMetadata: originalMetadata, expandedMetadata: expandedMetadata).anatomy
+    }
+
+    func inspectDownloadedSnapshot(originalMetadata: Bool = false, expandedMetadata: Bool = false) async throws -> DownloadedSnapshot {
+        try Task.checkCancellation()
+        let root = url.standardizedFileURL.resolvingSymlinksInPath()
+        let report = try AnatomyEngine().inspect(at: root)
+        var inputs = Inputs()
+        var analyzer = BundleAnalyzer()
+        analyzer.inspectionRoot = root
+        inputs.bundle = await analyzer.analyze(report: report)
+        try Task.checkCancellation()
+
+        // Follow only the declared main executable found by the bundle's own
+        // physical inventory; a malicious plist cannot introduce a host path.
+        let binaries = report.root.components.filter { !$0.architectures.isEmpty &&
+            MachODependencyResolver.contained($0.url, in: root) }
+        let preferred = inputs.bundle?.mainExecutable?.url
+        if let entry = binaries.first(where: { $0.url == preferred })?.url ?? binaries.first?.url {
+            do {
+                inputs.machO = try MachOBundleAnalyzer().analyze(entry: entry, components: binaries,
+                                                                inspectionRoot: root)
+            } catch is CancellationError { throw CancellationError() }
+            catch { inputs.machOFailure = error.localizedDescription }
+        } else { inputs.machOFailure = "No Mach-O binary was found in the downloaded bundle." }
+
+        if originalMetadata || expandedMetadata {
+            do {
+                let plan = try ContainedBundleTreeValidator.plan(at: root)
+                try ContainedBundleTreeValidator.validateSignatureInputs(at: root, plan: plan)
+                var signatureAnalyzer = CodeSignatureAnalyzer()
+                signatureAnalyzer.inspectionRoot = root
+                let signature = try signatureAnalyzer.analyze(at: root)
+                // An expanded package isn't the original filesystem. Only
+                // a locally verified root can establish meaningful signature
+                // evidence for the extracted bytes; failure isn't a verdict
+                // about the original installer or its intended payload.
+                if expandedMetadata && !originalMetadata && signature.status != .valid {
+                    throw DownloadedSignatureFailure.unverifiedExpandedCopy
+                }
+                let nested = try signatureAnalyzer.nestedCode(of: root, teamIdentifier: signature.teamIdentifier)
+                inputs.signature = signatureAnalyzer.merging(signature, nested: nested.components, nonCode: nested.nonCode, issue: nested.issue)
+                inputs.entitlements = try EntitlementsAnalyzer().inspect(at: root)
+            } catch is CancellationError { throw CancellationError() }
+            catch {
+                if inputs.signature == nil { inputs.signatureFailure = "Scoped signature inspection unavailable: " + error.localizedDescription }
+                inputs.entitlementsFailure = "Scoped entitlement inspection unavailable: " + error.localizedDescription
+            }
+        }
+
+        var options = PrivacyInspector.Options()
+        options.readsCapabilities = inputs.signature != nil
+        do {
+            inputs.privacy = try PrivacyInspector(permissions: DownloadedPrivacyPermissionProvider(), options: options).inspect(at: root)
+        } catch is CancellationError { throw CancellationError() }
+        catch { inputs.privacyFailure = error.localizedDescription }
+        try Task.checkCancellation()
+        return DownloadedSnapshot(
+            anatomy: ApplicationAnatomyEngine(url: root).assemble(inputs, downloadedRoot: root, originalMetadata: originalMetadata),
+            signature: inputs.signature, signatureFailure: inputs.signatureFailure, report: report, entitlements: inputs.entitlements, privacy: inputs.privacy,
+            bundle: inputs.bundle, propertyList: try? BundlePropertyList.read(at: root))
+    }
+
+    private enum DownloadedSignatureFailure: LocalizedError {
+        case unverifiedExpandedCopy
+        var errorDescription: String? {
+            "The extracted copy did not pass local root signature verification. This is not a verdict about the original installer or installation result."
+        }
     }
 
     // MARK: Full inspection

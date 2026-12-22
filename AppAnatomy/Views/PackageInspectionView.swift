@@ -2,11 +2,23 @@ import SwiftUI
 
 struct PackageInspectionView: View {
     let url: URL
+    var embedded = false
     @Environment(\.dismiss) private var dismiss
     @State private var report: PackageInspection?
     @State private var error: String?
     @State private var confirmLookup = false
     @State private var search = ""
+    @State private var containedApps: [ArchiveZIPPayload.DownloadedApp] = []
+    @State private var installerInventory: InstallerPackageInventory?
+    @State private var confirmInstallerTrust = false
+    @State private var installerTrust: PackageInspection.Capture?
+    @State private var installerTrustError: String?
+    @State private var trustTask: Task<Void, Never>?
+    @State private var deepError: String?
+    @State private var analyzingApps = false
+    @State private var cancellingApps = false
+    @State private var showDeepGraph = false
+    @State private var deepTask: Task<Void, Never>?
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -15,10 +27,12 @@ struct PackageInspectionView: View {
                 Label("Pre-install Inspection", systemImage: "shippingbox")
                     .font(.title2.bold())
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                if !embedded { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
             }
             Text(url.lastPathComponent).font(.headline).textSelection(.enabled)
-            if let report {
+            if showDeepGraph {
+                DownloadedRelationshipsPane(apps: containedApps, embedded: embedded) { showDeepGraph = false }
+            } else if let report {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         GroupBox("Download") {
@@ -33,7 +47,7 @@ struct PackageInspectionView: View {
                                     Text("No recorded download source available.").foregroundStyle(.secondary)
                                 } else {
                                     ForEach(Array(report.downloadSources.enumerated()), id: \.offset) { _, source in
-                                        Text(source).textSelection(.enabled)
+                                        Text(safeSource(source)).textSelection(.enabled)
                                     }
                                 }
                                 LabeledContent("Quarantine metadata", value: report.quarantine == nil ? "Not recorded" : "Recorded")
@@ -58,9 +72,60 @@ struct PackageInspectionView: View {
                                 }
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        if report.sha256 != nil {
+                            GroupBox("Contained applications") {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(deepDescription(report.kind))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    if analyzingApps {
+                                        HStack {
+                                            ProgressView(cancellingApps ? "Cancelling and cleaning up…" : "Building relationships…")
+                                            Spacer()
+                                            Button("Cancel") {
+                                                cancellingApps = true
+                                                deepTask?.cancel()
+                                            }.disabled(cancellingApps)
+                                        }
+                                    }
+                                    else if !containedApps.isEmpty {
+                                        Button("Show Relationships", systemImage: "point.3.connected.trianglepath.dotted") { showDeepGraph = true }
+                                    } else {
+                                        Button(report.kind == .pkg ? "Inspect Installer and Contained Apps" : "Inspect Contained Apps", systemImage: "magnifyingglass") { startDeepInspection(report) }
+                                            .disabled(report.sha256 == nil)
+                                    }
+                                    if let deepError { Text(deepError).font(.caption).foregroundStyle(.secondary) }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        if report.kind == .pkg {
+                            GroupBox("Original Installer Signature") {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("This check is separate from the signature of contained applications. macOS may consult Apple trust services. The installer is not uploaded, run or installed.")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    if trustTask != nil {
+                                        ProgressView("Checking original package with macOS…")
+                                    } else {
+                                        Button(installerTrust == nil ? "Check Installer Signature…" : "Recheck Installer Signature…", systemImage: "signature") {
+                                            confirmInstallerTrust = true
+                                        }.disabled(report.sha256 == nil)
+                                    }
+                                    if let installerTrust {
+                                        Text(installerTrust.text.isEmpty ? "No signature output available." : installerTrust.text)
+                                            .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                                        if let error = installerTrust.error {
+                                            Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                                        }
+                                    }
+                                    if let installerTrustError { Text(installerTrustError).font(.caption).foregroundStyle(.orange) }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        if let installerInventory {
+                            InstallerPackageInventoryView(inventory: installerInventory)
+                        }
                         GroupBox(report.kind.detailsTitle) {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(report.kind.coverage).foregroundStyle(.secondary)
+                                Text(installerInventory == nil ? report.kind.coverage : "Original XAR entries only; the separate expanded installer inventory appears above. Nothing has been executed.").foregroundStyle(.secondary)
                                 if let detailsError = report.detailsError {
                                     Label(detailsError, systemImage: "exclamationmark.triangle")
                                         .foregroundStyle(.orange)
@@ -89,7 +154,8 @@ struct PackageInspectionView: View {
             }
         }
         .padding(24)
-        .frame(width: 720, height: 650)
+        .frame(width: embedded ? nil : (showDeepGraph ? 1050 : 720), height: embedded ? nil : (showDeepGraph ? 720 : 650))
+        .onDisappear { deepTask?.cancel(); trustTask?.cancel() }
         .task(id: url) {
             let input = url
             let worker = Task.detached(priority: .userInitiated) { try PackageInspection.inspect(input) }
@@ -98,6 +164,11 @@ struct PackageInspectionView: View {
                     try await worker.value
                 } onCancel: { worker.cancel() }
             } catch is CancellationError {} catch { self.error = error.localizedDescription }
+        }
+        .confirmationDialog("Check the original installer signature using macOS?", isPresented: $confirmInstallerTrust) {
+            Button("Check Signature") { if let report { startInstallerTrustCheck(report) } }
+        } message: {
+            Text("Apple's trust services may be contacted. The installer is not uploaded, executed or installed.")
         }
         .confirmationDialog("Share the SHA-256 hash with VirusTotal?", isPresented: $confirmLookup) {
             Button("Open VirusTotal") {
@@ -108,11 +179,293 @@ struct PackageInspectionView: View {
         }
     }
 
+    private func startInstallerTrustCheck(_ report: PackageInspection) {
+        guard report.kind == .pkg, let digest = report.sha256, trustTask == nil else { return }
+        installerTrust = nil
+        installerTrustError = nil
+        let input = url
+        trustTask = Task {
+            defer { trustTask = nil }
+            let worker = Task.detached(priority: .userInitiated) {
+                try PackageInspection.checkInstallerSignature(input, expectedSHA256: digest)
+            }
+            do {
+                let capture = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                if !Task.isCancelled { installerTrust = capture }
+            } catch is CancellationError {} catch {
+                if !Task.isCancelled { installerTrustError = DownloadInspectionFailure.message(error) }
+            }
+        }
+    }
+
+    private struct DeepResult: Sendable {
+        let apps: [ArchiveZIPPayload.DownloadedApp]
+        var installer: InstallerPackageInventory? = nil
+    }
+
+    private func startDeepInspection(_ report: PackageInspection) {
+        guard !analyzingApps, let digest = report.sha256 else { return }
+        analyzingApps = true
+        cancellingApps = false
+        deepError = nil
+        let input = url
+        deepTask = Task {
+            defer { analyzingApps = false; cancellingApps = false; deepTask = nil }
+            let worker = Task.detached(priority: .userInitiated) { () throws -> DeepResult in
+                switch report.kind {
+                case .zip:
+                    do {
+                        return try await .init(apps: DownloadedZIPMetadataInspection.inspect(input, expectedSHA256: digest))
+                    } catch is CancellationError { throw CancellationError() }
+                    catch {
+                        // Do not lose the independently validated structural graph if
+                        // original Apple metadata cannot be safely restored.
+                        return try await .init(apps: ArchiveZIPPayload.reviewedZIP(at: input, sha256: digest)
+                            .withDownloadedApplications { apps in apps.map { $0.presentation() } })
+                    }
+                case .dmg:
+                    return try await .init(apps: DownloadedDMGInspection.inspect(input, expectedSHA256: digest))
+                case .pkg:
+                    let installer = try await DownloadedPKGInspection.inspectInstaller(input, expectedSHA256: digest)
+                    return .init(apps: installer.apps, installer: installer.inventory)
+                }
+            }
+            do {
+                let result = try await withTaskCancellationHandler {
+                    try await worker.value
+                } onCancel: { worker.cancel() }
+                guard !Task.isCancelled else {
+                    deepError = "Inspection cancelled. No contained app report was generated."
+                    return
+                }
+                containedApps = result.apps
+                installerInventory = result.installer
+                if result.apps.isEmpty { deepError = "No application bundle was found in the reviewed container." }
+                else { showDeepGraph = true }
+            } catch is CancellationError {
+                deepError = "Inspection cancelled. No contained app report was generated."
+            } catch {
+                // Cleanup failure is significant even if cancellation was requested.
+                deepError = DownloadInspectionFailure.message(error)
+            }
+        }
+    }
+
+    private func deepDescription(_ kind: PackageInspection.Kind) -> String {
+        switch kind {
+        case .zip: "Inspect a verified ZIP32 snapshot up to 256 MiB. When restored files match the archive and local signing verifies, show extracted signing evidence; runtime remains unavailable."
+        case .dmg: "Inspect a private, read-only disk image and detach it after analysis. Local signing evidence is checked when available; runtime and online trust are not assessed."
+        case .pkg: "Expand the package in private storage without installation or running package scripts. Inspect script names, declared BOM paths and other payload files. Local app signing evidence describes the verified extracted bundle, not the installer or installation result."
+        }
+    }
+
+    private func safeSource(_ source: String) -> String {
+        guard var parts = URLComponents(string: source),
+              let scheme = parts.scheme?.lowercased(),
+              ["https", "http"].contains(scheme), parts.host != nil else {
+            return "Recorded source (details hidden)"
+        }
+        parts.user = nil
+        parts.password = nil
+        parts.query = nil
+        parts.fragment = nil
+        return parts.string ?? "Recorded source (details hidden)"
+    }
+
     private func filteredDetails(_ details: String) -> String {
         if details.isEmpty { return "No output available." }
         guard !search.isEmpty else { return details }
         let lines = details.split(separator: "\n", omittingEmptySubsequences: false)
             .filter { $0.localizedCaseInsensitiveContains(search) }
         return lines.isEmpty ? "No matching entries." : lines.joined(separator: "\n")
+    }
+}
+
+private struct InstallerPackageInventoryView: View {
+    let inventory: InstallerPackageInventory
+    @State private var filter = ""
+    var body: some View {
+        GroupBox("Installer Contents") {
+            VStack(alignment: .leading, spacing: 10) {
+                let scripts = inventory.entries.filter { $0.kind == .script }
+                let payload = inventory.entries.filter { $0.kind == .payload }
+                LabeledContent("Files in Scripts directory", value: String(scripts.count))
+                LabeledContent("Payload files outside app bundles", value: String(payload.count))
+                LabeledContent("Bills of materials", value: String(inventory.billsOfMaterials.count))
+                Text("Regular file names, declared paths and bounded UTF-8 previews. Files in Scripts may be scripts or supporting resources. Nothing has been executed.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if inventory.partial {
+                    Label("Inventory is partial; inspection limits were reached or some paths could not be read.",
+                          systemImage: "exclamationmark.triangle").foregroundStyle(.orange).font(.caption)
+                }
+                TextField("Filter installer paths", text: $filter).textFieldStyle(.roundedBorder)
+                let matching = inventory.entries.filter { filter.isEmpty || $0.path.localizedCaseInsensitiveContains(filter) }
+                ForEach(matching.prefix(100)) { item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.path).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                        Text("\(item.kind.rawValue) · \(FileSize.string(item.size))")
+                            .font(.caption2).foregroundStyle(.secondary)
+                        if let preview = inventory.previews.first(where: { $0.path == item.path }) {
+                            DisclosureGroup("Read text preview") {
+                                Text(preview.text).font(.system(.caption, design: .monospaced))
+                                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                            }.font(.caption)
+                        }
+                    }
+                }
+                if matching.count > 100 {
+                    Text("Showing 100 of \(matching.count) matching entries. Filter to narrow the results.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(inventory.billsOfMaterials) { bom in
+                    DisclosureGroup {
+                        let paths = bom.paths.filter { filter.isEmpty || $0.localizedCaseInsensitiveContains(filter) }
+                        Text(paths.prefix(250).joined(separator: "\n")).font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                        if paths.count > 250 {
+                            Text("Showing 250 of \(paths.count) matching declared paths. Filter to narrow the results.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        if !bom.complete { Text("BOM listing unavailable or partial.").font(.caption).foregroundStyle(.orange) }
+                    } label: { Text("\(bom.path) · \(bom.paths.count) declared paths") }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Reuses the existing native graph and evidence inspectors. The projection
+/// is a detached, read-only snapshot; no staged path can open in Finder or
+/// start the installed-app inspection session.
+private struct DownloadedRelationshipsPane: View {
+    let apps: [ArchiveZIPPayload.DownloadedApp]
+    var embedded = false
+    let back: () -> Void
+    @State private var index = 0
+    @State private var selectedEntity: AnatomyEntity.ID?
+    @State private var selectedRelationship: AnatomyRelationship.ID?
+    @State private var filter = AnatomyFilter.default
+    @State private var section: InspectionSection = .anatomy
+    @State private var selectedNodeID: String?
+
+    var body: some View {
+        if apps.indices.contains(index) {
+            let app = apps[index]
+            let anatomy = app.anatomy
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Button("Download", systemImage: "chevron.left", action: back).buttonStyle(.borderless)
+                    Spacer()
+                    Picker("Application", selection: $index) {
+                        ForEach(apps.indices, id: \.self) { i in Text(apps[i].memberPath).tag(i) }
+                    }.frame(maxWidth: 360)
+                    TextField("Search the anatomy", text: $filter.search)
+                        .textFieldStyle(.roundedBorder).frame(width: 180)
+                }
+                if embedded {
+                    Picker("Section", selection: $section) {
+                        ForEach([InspectionSection.summary, .anatomy, .security, .entitlements, .privacy, .contents, .components, .overview], id: \.self) {
+                            Label($0.rawValue, systemImage: $0.symbol).tag($0)
+                        }
+                    }.pickerStyle(.menu)
+                } else {
+                Picker("Section", selection: $section) {
+                    ForEach([InspectionSection.summary, .anatomy, .security, .entitlements, .privacy, .contents, .components, .overview], id: \.self) {
+                        Label($0.rawValue, systemImage: $0.symbol).tag($0)
+                    }
+                }.pickerStyle(.segmented)
+                }
+                if section == .summary {
+                    OverviewView(application: nil, report: app.report, inspectedSignature: nil,
+                        bundleSession: BundleSession(), privacySession: PrivacySession(), entitlementsSession: EntitlementsSession(),
+                        show: { requested in
+                            if [.summary, .anatomy, .security, .entitlements, .privacy, .contents, .components, .overview].contains(requested) { section = requested }
+                        }, downloadedOverview: app.overview)
+                } else if section == .overview {
+                    if let report = app.report, let bundle = app.bundle {
+                        BundleView(application: nil, report: report, signature: nil, session: BundleSession(),
+                            show: { requested in
+                                if [.summary, .anatomy, .security, .entitlements, .privacy, .contents, .components, .overview].contains(requested) { section = requested }
+                            }, downloaded: true, downloadedAnatomy: bundle, downloadedPropertyList: app.propertyList, downloadedSignature: app.signature)
+                    } else { ContentUnavailableView("Bundle Details Unavailable", systemImage: "doc.questionmark") }
+                } else if section == .security {
+                    CodeSignatureView(url: URL(string: "app-anatomy-archive:signature")!,
+                        name: anatomy.application.name, downloaded: true, downloadedSignature: app.signature,
+                        downloadedFailure: app.signatureFailure)
+                } else if section == .entitlements {
+                    EntitlementsView(application: nil, signature: nil, session: EntitlementsSession(),
+                        showCodeSignature: { section = .security }, downloaded: true, downloadedInspection: app.entitlements)
+                } else if section == .privacy {
+                    PrivacyView(application: nil, signature: nil, session: PrivacySession(),
+                        show: { requested in
+                            if [.anatomy, .security, .entitlements, .privacy, .contents, .components].contains(requested) {
+                                section = requested
+                            }
+                        }, downloaded: true, downloadedInspection: app.privacy, downloadedSignature: app.signature)
+                } else if section == .contents || section == .components {
+                    if let report = app.report {
+                        AnatomyView(report: report, componentsOnly: section == .components,
+                            selectedNodeID: $selectedNodeID, downloaded: true)
+                    } else {
+                        ContentUnavailableView("Contents Unavailable", systemImage: "folder")
+                    }
+                } else {
+                HStack {
+                    Label("Relationships", systemImage: "point.3.connected.trianglepath.dotted")
+                        .font(.headline)
+                    Text("\(anatomy.entities.count) entities · \(anatomy.relationships.count) relationships")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Toggle("System dependencies", isOn: $filter.includeSystemDependencies)
+                        .toggleStyle(.switch).controlSize(.small)
+                    if filter.focus != nil {
+                        Button("Clear Focus") { filter.focus = nil }
+                    }
+                }
+                Text(coverage(anatomy))
+                    .font(.caption).foregroundStyle(.secondary)
+                GeometryReader { viewport in
+                HSplitView {
+                    RelationshipGraphView(anatomy: anatomy.filtered(by: filter),
+                        selectedEntity: $selectedEntity, selectedRelationship: $selectedRelationship,
+                        focus: { filter.focus = $0 })
+                        .frame(minWidth: embedded ? 300 : 480)
+                    Group {
+                        if let edge = anatomy.relationships.first(where: { $0.id == selectedRelationship }) {
+                            AnatomyRelationshipInspector(anatomy: anatomy, relationship: edge, select: select)
+                        } else if let entity = anatomy.entity(selectedEntity) ?? anatomy.root {
+                            AnatomyEntityInspector(anatomy: anatomy, entity: entity,
+                                select: select, selectRelationship: { selectedRelationship = $0 },
+                                focus: { filter.focus = $0 }, reveal: { _ in }, allowsReveal: false)
+                        }
+                    }.frame(minWidth: 270, idealWidth: 300)
+                }
+                .frame(width: viewport.size.width, height: viewport.size.height)
+                .clipped()
+                }
+                }
+                Text(anatomy.contributions.map { "\($0.analyzer.rawValue): \($0.state.rawValue)" }.joined(separator: " · "))
+                    .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .onChange(of: index) { _, _ in
+                selectedEntity = nil
+                selectedRelationship = nil
+                filter = .default
+                selectedNodeID = nil
+            }
+        }
+    }
+
+    private func coverage(_ anatomy: ApplicationAnatomy) -> String {
+        if let signature = anatomy.contributions.first(where: { $0.analyzer == .codeSignature }),
+           signature.state == .complete || signature.state == .partial {
+            return "Downloaded app · Static inspection and local signing evidence. Runtime, online trust and installed-app data are unavailable."
+        }
+        return "Downloaded app · Static structure only. Runtime, original signing metadata and installed-app data haven't been inspected."
+    }
+
+    private func select(_ id: AnatomyEntity.ID) {
+        selectedEntity = id
+        selectedRelationship = nil
     }
 }

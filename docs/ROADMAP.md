@@ -4,7 +4,7 @@ Approved priorities, December 2026. Preserve local-first inspection, evidence pr
 
 | Priority | Feature | Delivery / acceptance criteria |
 | --- | --- | --- |
-| P0 | Pre-install ZIP, PKG, DMG inspection | Phase 1: bounded read-only container inventory and metadata (ZIP entry names, flat PKG XAR entries, DMG image metadata). Phase 2: safely inspect nested apps and their signatures, including read-only image mounts and isolated extraction with traversal, symlink, resource and cleanup protections; never run installer scripts. |
+| P0 | Pre-install ZIP, PKG, DMG inspection | Phase 1: bounded read-only container inventory and metadata (ZIP entry names, flat PKG XAR entries, DMG image metadata). Phase 2: bounded deep static inspection of nested apps, local signature evidence, native Downloads collection, installer script/BOM inventory, read-only image mounts and isolated extraction with traversal, symlink, resource and cleanup protections. Expand format/size compatibility incrementally; never run installer scripts. |
 | P0 | Finder Quick Look | Native preview extension; render bounded evidence summary for supported file types, no automatic network, no extraction or execution during previews. |
 | P1 | Download provenance | Phase 1: local download source hints and quarantine metadata on regular downloads. Extend to bundles, explain missing or untrusted metadata. |
 | P1 | VirusTotal | Phase 1: explicit hash-only external report lookup for downloads; no upload or background requests, no fabricated verdicts. Extend exact executable/file SHA-256 lookup; offer API integration only with opt-in and explicit network disclosure. |

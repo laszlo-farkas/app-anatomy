@@ -69,3 +69,24 @@ struct AnatomyReport: Sendable {
     let issues: [String]
     let inspectedAt: Date
 }
+
+
+extension AnatomyReport {
+    /// Display names and real metadata survive, but the path scheme can never
+    /// be mistaken for a Finder path after the private tree has been removed.
+    func archivePresentation(memberPath: String) -> AnatomyReport {
+        let base = root.url.path
+        func redact(_ value: String) -> String { value.replacingOccurrences(of: base, with: memberPath) }
+        func project(_ node: AnatomyNode) -> AnatomyNode {
+            var address = URLComponents()
+            address.scheme = "app-anatomy-archive"
+            address.path = "/" + memberPath + (node.id == "." ? "" : "/" + node.id)
+            return AnatomyNode(id: node.id, url: address.url ?? URL(string: "app-anatomy-archive:unavailable")!,
+                kind: node.kind, bytes: node.bytes, architectures: node.architectures,
+                children: node.children?.map(project), modifiedAt: node.modifiedAt, isExecutable: node.isExecutable)
+        }
+        return AnatomyReport(root: project(root), metadata: metadata, metadataIssue: metadataIssue.map(redact),
+                             modificationDate: modificationDate, fileCount: fileCount,
+                             issues: issues.map(redact), inspectedAt: inspectedAt)
+    }
+}

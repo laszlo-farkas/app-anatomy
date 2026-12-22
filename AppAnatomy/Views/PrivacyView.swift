@@ -16,17 +16,20 @@ import SwiftUI
 /// Monitored — never Safe or Dangerous.
 struct PrivacyView: View {
     @Environment(ApplicationStore.self) private var store
-    let application: InstalledApplication
+    let application: InstalledApplication?
     let signature: CodeSignature?
     let session: PrivacySession
     /// Follows a pointer into the pane that can answer what this one deliberately does not.
     var show: ((InspectionSection) -> Void)?
+    var downloaded = false
+    var downloadedInspection: PrivacyInspection? = nil
+    var downloadedSignature: CodeSignatureAnatomy? = nil
     @State private var showsEvidence = false
     @State private var expanded: Set<String> = []
 
     var body: some View {
         Group {
-            if let inspection = session.inspection {
+            if let inspection = downloaded ? downloadedInspection : session.inspection {
                 ScrollView {
                     content(inspection).padding(20)
                 }
@@ -37,12 +40,12 @@ struct PrivacyView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ContentUnavailableView("Privacy Information Unavailable", systemImage: "hand.raised",
-                                       description: Text(session.failure ?? "Inspect the application again to retry."))
+                                       description: Text(downloaded ? "Privacy declarations could not be established for this downloaded copy." : (session.failure ?? "Inspect the application again to retry.")))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: "\(application.id.path):\(signature == nil ? "unsigned" : "signed")") {
-            await session.inspect(application.url, signature: signature)
+        .task(id: "\(application?.id.path ?? "downloaded"):\(signature == nil ? "unsigned" : "signed")") {
+            if !downloaded, let application { await session.inspect(application.url, signature: signature) }
         }
     }
 
@@ -77,18 +80,21 @@ struct PrivacyView: View {
     /// where the observations live.
     @ViewBuilder
     private var network: some View {
-        let capability = NetworkCapability.read(signature)
+        let capability = downloaded ? snapshotNetworkCapability : NetworkCapability.read(signature)
         GroupBox("Network") {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 28) {
-                    field("Outgoing Connections", capability.clientSummary)
-                    field("Incoming Connections", capability.serverSummary)
+                    field("Outgoing Connections", downloaded && snapshotNetworkCapability == .unknown ? "Unknown" : capability.clientSummary)
+                    field("Incoming Connections", downloaded && snapshotNetworkCapability == .unknown ? "Unknown" : capability.serverSummary)
                     // Not a string saying "not monitored here". The domain states that another
                     // inspector owns the question, and the interface turns that into a button.
-                    DeterminationField(title: "Observed Activity",
-                                       determination: PrivacyNetworkActivity.observedHosts,
-                                       format: { "\($0) hosts" },
-                                       navigate: show.map { show in { show(InspectionSection($0)) } })
+                    if downloaded { field("Observed Activity", "Unavailable") }
+                    else {
+                        DeterminationField(title: "Observed Activity",
+                                           determination: PrivacyNetworkActivity.observedHosts,
+                                           format: { "\($0) hosts" },
+                                           navigate: show.map { show in { show(InspectionSection($0)) } })
+                    }
                     Spacer(minLength: 0)
                 }
                 Text("\(capability.explanation) A network connection is not in itself a privacy event, and nothing on this screen infers one from another.")
@@ -97,6 +103,16 @@ struct PrivacyView: View {
             }
             .padding(8)
         }
+    }
+
+    private var snapshotNetworkCapability: NetworkCapability {
+        guard let report = downloadedSignature, report.status?.verified == true else { return .unknown }
+        func declared(_ key: String) -> EvidenceState {
+            guard let entitlement = report.entitlements.first(where: { $0.key == key }) else { return .no }
+            return CodeSignature.booleanEvidence(entitlement.value)
+        }
+        return NetworkCapability(sandbox: report.sandbox, client: declared(EntitlementCatalog.networkClientKey),
+                                 server: declared(EntitlementCatalog.networkServerKey))
     }
 
     private func field(_ title: String, _ value: String) -> some View {
@@ -114,11 +130,11 @@ struct PrivacyView: View {
         return GroupBox("Privacy Summary") {
             VStack(alignment: .leading, spacing: 12) {
                 LabeledContent("Declarations", value: "\(counts.declarations)")
-                LabeledContent("Capabilities", value: "\(counts.capabilities)")
-                LabeledContent("Granted Permissions", value: "\(counts.grantedPermissions)")
-                LabeledContent("Denied Permissions", value: "\(counts.deniedPermissions)")
+                LabeledContent("Capabilities", value: downloaded && downloadedSignature == nil ? "Unavailable" : "\(counts.capabilities)")
+                LabeledContent("Granted Permissions", value: downloaded ? "Unavailable" : "\(counts.grantedPermissions)")
+                LabeledContent("Denied Permissions", value: downloaded ? "Unavailable" : "\(counts.deniedPermissions)")
                 LabeledContent("Unknown Permissions", value: "\(counts.unknownPermissions)")
-                LabeledContent("Observed Runtime Access", value: "\(counts.observedActivity)")
+                LabeledContent("Observed Runtime Access", value: downloaded ? "Unavailable" : "\(counts.observedActivity)")
                 LabeledContent("Components Inspected",
                                value: "\(counts.components)\(inspection.truncated ? " · partial" : "")")
                 LabeledContent("Privacy Manifests", value: "\(counts.manifests)")
@@ -377,10 +393,12 @@ struct PrivacyView: View {
                 Spacer(minLength: 0)
                 // Which component ships this file matters: a tracking declaration made by an
                 // embedded SDK reads identically here and means something rather different.
-                Button("Show in Anatomy", systemImage: "point.3.connected.trianglepath.dotted") {
-                    store.showInAnatomy(.file(at: application.url.appendingPathComponent(manifest.path).path))
+                if !downloaded, let application {
+                    Button("Show in Anatomy", systemImage: "point.3.connected.trianglepath.dotted") {
+                        store.showInAnatomy(.file(at: application.url.appendingPathComponent(manifest.path).path))
+                    }
+                    .buttonStyle(.link).font(.caption).labelStyle(.titleAndIcon)
                 }
-                .buttonStyle(.link).font(.caption).labelStyle(.titleAndIcon)
             }
             LabeledContent("Tracking", value: manifest.tracking.map { $0 ? "Declared" : "Not declared" }
                            ?? "Not stated in this manifest")

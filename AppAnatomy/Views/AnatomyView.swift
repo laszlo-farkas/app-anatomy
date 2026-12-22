@@ -6,6 +6,7 @@ struct AnatomyView: View {
     let report: AnatomyReport
     let componentsOnly: Bool
     @Binding var selectedNodeID: String?
+    var downloaded = false
     @State private var previewURL: URL?
     /// Top-level rows start open; this records only the ones deliberately closed.
     ///
@@ -75,9 +76,11 @@ struct AnatomyView: View {
                 Toggle("Show All Files", isOn: $showAllFiles)
                     .toggleStyle(.checkbox)
                     .help("Include hidden files and the signature's own bookkeeping.")
-                Button("Quick Look", systemImage: "eye") { previewURL = selectedFile?.url }
-                    .disabled(selectedFile == nil)
-                    .keyboardShortcut("y", modifiers: .command)
+                if !downloaded {
+                    Button("Quick Look", systemImage: "eye") { previewURL = selectedFile?.url }
+                        .disabled(selectedFile == nil)
+                        .keyboardShortcut("y", modifiers: .command)
+                }
                 Text("\(report.fileCount) files").foregroundStyle(.secondary)
             }.padding(.horizontal, 18).padding(.vertical, 12)
             if componentsOnly {
@@ -108,7 +111,7 @@ struct AnatomyView: View {
         }
         .quickLookPreview($previewURL)
         .onChange(of: selectedNodeID) { _, _ in
-            if previewURL != nil { previewURL = selectedFile?.url }
+            if !downloaded && previewURL != nil { previewURL = selectedFile?.url }
         }
         .onChange(of: report.inspectedAt) { _, _ in
             previewURL = nil
@@ -143,13 +146,13 @@ struct AnatomyView: View {
         .padding(.vertical, 3)
         .help(node.id)
         .contextMenu {
-            if node.kind == .file {
+            if !downloaded && node.kind == .file {
                 Button("Quick Look", systemImage: "eye") {
                     selectedNodeID = node.id
                     previewURL = node.url
                 }
             }
-            Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
+            if !downloaded { Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) } }
             Button("Copy Relative Path") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(node.id, forType: .string)

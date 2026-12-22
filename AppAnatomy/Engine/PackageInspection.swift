@@ -36,9 +36,9 @@ struct PackageInspection: Sendable {
         }
         var coverage: String {
             switch self {
-            case .zip: "Archive entry names only; nested code and its signatures are not inspected."
-            case .pkg: "Top-level XAR contents only; installer scripts and payload contents are not inspected or executed."
-            case .dmg: "Image metadata only; the disk image is not mounted and its filesystem contents are not inspected."
+            case .zip: "Initial ZIP entry names only. Nested app evidence is available separately after successful contained-app inspection."
+            case .pkg: "Initial XAR entry names only. The optional contained-app and installer inventory is separate; nothing is executed."
+            case .dmg: "Initial image metadata only. The separate contained-app inspection temporarily uses a read-only mount."
             }
         }
     }
@@ -86,13 +86,34 @@ struct PackageInspection: Sendable {
         guard size <= BundleContentHash.maximumFileBytes else { throw Failure.exceedsLimit }
         try Task.checkCancellation()
 
+        let fs = FileManager.default
+        let box = URL(fileURLWithPath: "/private/tmp/AppAnatomy-metadata-" + UUID().uuidString, isDirectory: true)
+        try fs.createDirectory(at: box, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let reviewed = box.appendingPathComponent("reviewed").appendingPathExtension(url.pathExtension.lowercased())
+        let result: Result<(String, Capture), Error>
+        do {
+            // Hash while creating the no-follow private copy. The system
+            // reader sees exactly the bytes to which the fingerprint refers.
+            let digest = try ReviewedContainerSnapshot.copy(url, to: reviewed)
+            let (tool, args) = kind.arguments(for: reviewed.path)
+            let raw = try readTool(tool, arguments: args)
+            result = .success((digest, Capture(text: raw.text.replacingOccurrences(of: reviewed.path, with: url.lastPathComponent),
+                                              complete: raw.complete, error: raw.error)))
+        } catch { result = .failure(error) }
+        try fs.removeItem(at: box)
         let hash: String?
         let hashError: String?
-        do {
-            hash = try BundleContentHash.file(at: url).hex
-            hashError = nil
-        } catch is CancellationError { throw CancellationError() }
-        catch { hash = nil; hashError = error.localizedDescription }
+        let capture: Capture
+        switch result {
+        case .success(let value):
+            hash = value.0; capture = value.1; hashError = nil
+        case .failure(let error):
+            if error is CancellationError { throw error }
+            if (error as? ReviewedContainerSnapshot.Failure) == .changed { throw Failure.changedDuringInspection }
+            hash = nil
+            hashError = DownloadInspectionFailure.message(error)
+            capture = Capture(text: "", complete: false, error: "No verified snapshot was available for the container reader.")
+        }
 
         let sourceData = attribute("com.apple.metadata:kMDItemWhereFroms", at: url)
         let sources = sourceData.flatMap {
@@ -101,8 +122,6 @@ struct PackageInspection: Sendable {
         let quarantine = attribute("com.apple.quarantine", at: url).flatMap {
             String(data: $0, encoding: .utf8)
         }
-        let (tool, args) = kind.arguments(for: url.path)
-        let capture = try readTool(tool, arguments: args)
         try Task.checkCancellation()
         // URL resource values may be cached, so obtain a fresh URL for the final check.
         let after = try URL(fileURLWithPath: url.path).resourceValues(forKeys: keys)
@@ -131,7 +150,31 @@ struct PackageInspection: Sendable {
         return bytes
     }
 
-    struct Capture {
+    /// Optional macOS trust check for the original flat installer, not
+    /// the extracted app. The explicit UI action must explain that the
+    /// OS trust service may consult Apple's servers. The exact reviewed
+    /// bytes are copied privately before the OS verifier sees them.
+    static func checkInstallerSignature(_ original: URL, expectedSHA256: String) throws -> Capture {
+        guard Kind(url: original) == .pkg else { throw Failure.unsupported }
+        let fs = FileManager.default
+        let box = URL(fileURLWithPath: "/private/tmp/AppAnatomy-pkg-signature-" + UUID().uuidString, isDirectory: true)
+        try fs.createDirectory(at: box, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let result: Result<Capture, Error>
+        do {
+            let reviewed = box.appendingPathComponent("reviewed.pkg")
+            try ReviewedContainerSnapshot.copy(original, expectedSHA256: expectedSHA256, to: reviewed)
+            let file = try FileHandle(forReadingFrom: reviewed)
+            let magic = try file.read(upToCount: 4)
+            try file.close()
+            guard magic == Data("xar!".utf8) else { throw Failure.unsupported }
+            let capture = try readTool("/usr/sbin/pkgutil", arguments: ["--check-signature", reviewed.path])
+            result = .success(capture)
+        } catch { result = .failure(error) }
+        try fs.removeItem(at: box)
+        return try result.get()
+    }
+
+    struct Capture: Sendable {
         let text: String
         let complete: Bool
         let error: String?

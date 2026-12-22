@@ -20,8 +20,10 @@ struct MachODependencyResolver: Sendable {
     private let executableIsAssumed: Bool
     /// The bundle a resolved file must sit inside to count as shipped with the application.
     private let container: URL?
+    private let inspectionRoot: URL?
 
-    init(binary: URL) {
+    init(binary: URL, inspectionRoot: URL? = nil) {
+        self.inspectionRoot = inspectionRoot?.standardizedFileURL.resolvingSymlinksInPath()
         let binary = binary.standardizedFileURL
         self.binary = binary
         self.loaderDirectory = binary.deletingLastPathComponent()
@@ -56,7 +58,7 @@ struct MachODependencyResolver: Sendable {
     /// The `LC_RPATH` entries, expanded where they can be and marked where they lead nowhere.
     func searchPaths(_ paths: [String]) -> [MachOBinary.RuntimeSearchPath] {
         paths.map { path in
-            let expanded = expand(path)
+            let expanded = expand(path).flatMap { allowed($0) ? $0 : nil }
             return .init(path: path, expanded: expanded?.path,
                          exists: expanded.map { isDirectory($0) } ?? false)
         }
@@ -81,6 +83,10 @@ struct MachODependencyResolver: Sendable {
                     continue
                 }
                 let candidate = base.appendingPathComponent(remainder).standardizedFileURL
+                if !allowed(candidate) {
+                    steps.append("\(path) — outside the downloaded bundle; not inspected.")
+                    continue
+                }
                 if exists(candidate) {
                     steps.append("\(path) → \(base.path)")
                     steps.append("Found \(candidate.path)")
@@ -89,14 +95,19 @@ struct MachODependencyResolver: Sendable {
                 }
                 steps.append("\(path) → \(base.path) — no file there.")
             }
-            if resolved == nil { steps.append("No runtime search path led to a file on this disk.") }
+            if resolved == nil {
+                steps.append(inspectionRoot == nil ? "No runtime search path led to a file on this disk."
+                             : "No runtime search path resolved inside the downloaded bundle.")
+            }
         } else if dependency.installName.hasPrefix("@") {
             if let candidate = expand(dependency.installName) {
                 if dependency.installName.hasPrefix("@executable_path"), executableIsAssumed {
                     steps.append("@executable_path is the main executable's folder, taken to be the enclosing application's.")
                 }
                 steps.append("\(dependency.installName) → \(candidate.path)")
-                if exists(candidate) {
+                if !allowed(candidate) {
+                    steps.append("Outside the downloaded bundle; not inspected.")
+                } else if exists(candidate) {
                     steps.append("Found \(candidate.path)")
                     resolved = candidate
                 } else {
@@ -108,7 +119,9 @@ struct MachODependencyResolver: Sendable {
         } else {
             let candidate = URL(fileURLWithPath: dependency.installName).standardizedFileURL
             steps.append("Absolute path, used as written.")
-            if exists(candidate) {
+            if !allowed(candidate) {
+                steps.append("Outside the downloaded bundle; not inspected. A declaration is not evidence that the file is installed.")
+            } else if exists(candidate) {
                 steps.append("Found \(candidate.path)")
                 resolved = candidate
             } else if isSystemPath(dependency.installName) {
@@ -152,11 +165,29 @@ struct MachODependencyResolver: Sendable {
         path.hasPrefix("/usr/lib/") || path.hasPrefix("/System/")
     }
 
+    /// Test the lexical boundary before any filesystem resolution or stat.
+    /// Stage creation has already validated every symlink in the archive;
+    /// the canonical boundary is a second check rather than a host lookup.
+    static func contained(_ url: URL, in root: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        let base = root.standardizedFileURL.path
+        guard path == base || path.hasPrefix(base + "/") else { return false }
+        let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL.path
+        let canonical = url.resolvingSymlinksInPath().standardizedFileURL.path
+        return canonical == canonicalRoot || canonical.hasPrefix(canonicalRoot + "/")
+    }
+
+    private func allowed(_ url: URL) -> Bool {
+        guard let inspectionRoot else { return true }
+        return Self.contained(url, in: inspectionRoot)
+    }
+
     private func exists(_ url: URL) -> Bool {
-        FileManager.default.fileExists(atPath: url.path)
+        allowed(url) && FileManager.default.fileExists(atPath: url.path)
     }
 
     private func isDirectory(_ url: URL) -> Bool {
+        guard allowed(url) else { return false }
         var directory: ObjCBool = false
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) && directory.boolValue
     }

@@ -13,8 +13,12 @@ import Foundation
 /// attributed to the component it came from.
 struct BundleAnatomyContributor: Sendable {
     let anatomy: BundleAnatomy
+    private let inspectionRoot: URL?
 
-    init(_ anatomy: BundleAnatomy) { self.anatomy = anatomy }
+    init(_ anatomy: BundleAnatomy, inspectionRoot: URL? = nil) {
+        self.anatomy = anatomy
+        self.inspectionRoot = inspectionRoot
+    }
 
     private var analyzer: AnatomyAnalyzer { .bundle }
 
@@ -164,7 +168,14 @@ struct BundleAnatomyContributor: Sendable {
         } else {
             candidates = [component.url.appendingPathComponent("Contents/MacOS/\(name)")]
         }
-        guard let url = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
+        guard let url = candidates.first(where: {
+            if let inspectionRoot {
+                guard MachODependencyResolver.contained($0, in: inspectionRoot),
+                      MachODependencyResolver.contained($0, in: component.url) else { return false }
+                return (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+            }
+            return FileManager.default.fileExists(atPath: $0.path)
+        }) else {
             return nil
         }
         var entity = AnatomyEntity.make(

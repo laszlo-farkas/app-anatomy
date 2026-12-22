@@ -16,7 +16,8 @@ import Foundation
 /// 3. **Coverage is not confidence.** A coverage statement carries no confidence at all, because
 ///    "four of five processes" says nothing about how sure anybody is of what those four said.
 struct ApplicationOverviewBuilder: Sendable {
-    let application: InstalledApplication
+    let application: InstalledApplication?
+    var downloadedIdentity: AnatomyApplicationIdentity? = nil
     var bundle: BundleAnatomy?
     var signature: CodeSignatureAnatomy?
     var privacy: PrivacyInspection?
@@ -28,10 +29,12 @@ struct ApplicationOverviewBuilder: Sendable {
 
     func build() -> ApplicationOverview {
         ApplicationOverview(
-            name: application.name,
-            identifier: application.bundleIdentifier,
-            version: application.displayVersion,
-            path: application.url.path,
+            name: downloadedIdentity?.name ?? application?.name ?? "Downloaded app",
+            identifier: downloadedIdentity?.bundleIdentifier ?? application?.bundleIdentifier,
+            version: downloadedIdentity.map { identity in
+                [identity.version, identity.build.map { "(" + $0 + ")" }].compactMap { $0 }.joined(separator: " ")
+            } ?? application?.displayVersion,
+            path: downloadedIdentity?.path ?? application?.url.path ?? "",
             bands: [answered(identity()), answered(trust()), answered(reach()),
                     answered(makeUp()), answered(rightNow())])
     }
@@ -66,9 +69,9 @@ struct ApplicationOverviewBuilder: Sendable {
                 "Architecture", value: architectures, source: .machO, confidence: measured,
                 destination: .components))
         }
-        if let size = application.sizeInBytes ?? bundle?.totalBytes {
+        if let size = downloadedIdentity?.bytes ?? application?.sizeInBytes ?? bundle?.totalBytes {
             statements.append(OverviewStatement(
-                "Size on disk", value: FileSize.string(size), source: .bundle, confidence: measured,
+                downloadedIdentity == nil ? "Size on disk" : "Bundle size", value: FileSize.string(size), source: .bundle, confidence: measured,
                 destination: .contents))
         }
         if let minimum = bundle?.metadata?.minimumSystemVersion {
@@ -94,7 +97,7 @@ struct ApplicationOverviewBuilder: Sendable {
             // Not read *yet* rather than not read at all: the analysis is on its way, and
             // `notImplemented` would say App Anatomy cannot do this, which is untrue.
             return OverviewBand(.trust, absence: .unknown(
-                because: "The code signature has not been read yet."))
+                because: downloadedIdentity == nil ? "The code signature has not been read yet." : "Local signing evidence could not be established for this download."))
         }
         var statements: [OverviewStatement] = []
 
@@ -118,10 +121,16 @@ struct ApplicationOverviewBuilder: Sendable {
                 destination: .security, standing: .absent))
         }
 
+        if downloadedIdentity != nil && signature.distribution == .unknown {
+            statements.append(OverviewStatement("Distribution", source: .codeSignature,
+                limitation: "Notarization and online policy were not assessed in this local download inspection.",
+                destination: .security, standing: .absent))
+        } else {
         statements.append(OverviewStatement(
             "Distribution", value: signature.distribution.rawValue, source: .codeSignature,
             confidence: Confidence.observed("Read from the signature.", by: .codeSignature),
             destination: .security))
+        }
 
         statements.append(OverviewStatement(
             "Hardened Runtime", value: signature.hardenedRuntime.rawValue, source: .codeSignature,
@@ -165,6 +174,17 @@ struct ApplicationOverviewBuilder: Sendable {
             let confidence = Confidence.observed(
                 "Read from the bundle's declarations and the signature's entitlements.", by: .privacy)
 
+            if downloadedIdentity != nil {
+                statements.append(OverviewStatement("Privacy declarations", value: "\(privacy.declarations.count)",
+                    source: .privacy, confidence: confidence,
+                    limitation: "Declared purposes, not grants or observed activity." + (privacy.truncated ? " Component coverage is partial." : ""),
+                    destination: .privacy))
+                if signature == nil {
+                    statements.append(OverviewStatement("Signing capabilities", source: .entitlements,
+                        limitation: "Unavailable for this downloaded copy.", destination: .entitlements, standing: .absent))
+                }
+            }
+            if downloadedIdentity == nil || signature != nil {
             statements.append(OverviewStatement(
                 "Private-data areas it is able to reach",
                 value: "\(capable.count) of \(categories.count)",
@@ -181,6 +201,8 @@ struct ApplicationOverviewBuilder: Sendable {
                     source: .privacy, confidence: confidence,
                     limitation: "A purpose string is what the developer wrote for the permission prompt, not evidence of use.",
                     destination: .privacy))
+            }
+
             }
 
             statements.append(OverviewStatement(
@@ -288,6 +310,9 @@ struct ApplicationOverviewBuilder: Sendable {
     /// the application uses, reads, writes or keeps anything, because a descriptor table cannot
     /// show that.
     private func rightNow() -> OverviewBand {
+        if downloadedIdentity != nil {
+            return OverviewBand(.rightNow, absence: .unavailable(because: "A downloaded application has not been run or monitored. No installed app state was consulted."))
+        }
         guard hasSampledRuntime else {
             return OverviewBand(.rightNow, absence: .notMonitored(
                 because: "No runtime reading has been taken yet."))

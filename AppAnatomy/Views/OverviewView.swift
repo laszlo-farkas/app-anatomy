@@ -13,7 +13,7 @@ import SwiftUI
 /// tall empty gutter in the design mockups, and a wide window wasted the right-hand half on a
 /// large one, so the bands flow into as many columns as the width allows.
 struct OverviewView: View {
-    let application: InstalledApplication
+    let application: InstalledApplication?
     let report: AnatomyReport?
     /// Whether the file scan that produces `report` is still running, so a band waiting on it
     /// can say it is being read rather than that it could not be established.
@@ -26,6 +26,7 @@ struct OverviewView: View {
     let entitlementsSession: EntitlementsSession
     /// Where to send somebody when a statement's proof lives in another pane.
     var show: ((InspectionSection) -> Void)?
+    var downloadedOverview: ApplicationOverview? = nil
 
     @State private var live = LiveSession()
     @State private var signatureSession = SignatureSession()
@@ -37,6 +38,7 @@ struct OverviewView: View {
     @State private var loading = true
 
     private var overview: ApplicationOverview {
+        if let downloadedOverview { return downloadedOverview }
         var builder = ApplicationOverviewBuilder(application: application)
         builder.bundle = describes(bundleSession.anatomy?.url) ? bundleSession.anatomy : nil
         builder.signature = describes(signatureSession.anatomy?.url) ? signatureSession.anatomy : nil
@@ -59,7 +61,8 @@ struct OverviewView: View {
         // While the first pass is running, every unanswered band is one that is about to be
         // answered. Saying "could not be established" about a reading that has not been started
         // yet is the same mistake as saying it about one still running.
-        (loading && band.absence != nil) || working.contains(band.kind)
+        if downloadedOverview != nil { return false }
+        return (loading && band.absence != nil) || working.contains(band.kind)
     }
 
     private var working: Set<OverviewBand.Kind> {
@@ -82,7 +85,7 @@ struct OverviewView: View {
     /// — which it did, and which is the one failure mode that makes every statement here worse
     /// than useless: 1Password's portrait with Terminal's entitlement counts in it.
     private func describes(_ url: URL?) -> Bool {
-        guard let url else { return false }
+        guard let url, let application else { return false }
         return url.canonicalPath == application.canonicalPath
     }
 
@@ -103,18 +106,19 @@ struct OverviewView: View {
         // better with it — without a signature the privacy inspection sees fewer capabilities —
         // and a summary that quietly reports less than the pane it links to is worse than slow.
         // The sessions skip a request they have already answered, so this costs one pass, not two.
-        .task(id: "\(application.id.path):\(inspectedSignature == nil ? "unsigned" : "signed")") {
+        .task(id: "\(application?.id.path ?? "downloaded"):\(inspectedSignature == nil ? "unsigned" : "signed")") {
+            guard downloadedOverview == nil, let application else { return }
             await privacySession.inspect(application.url, signature: inspectedSignature)
             await entitlementsSession.inspect(application.url, signature: inspectedSignature)
         }
         // The bundle analysis needs the file scan, which finishes after this view appears — so
         // it is asked for when the scan lands rather than once, early, when it is not there.
         .task(id: report?.root.url) {
-            guard let report, !describes(bundleSession.anatomy?.url) else { return }
+            guard downloadedOverview == nil, let report, !describes(bundleSession.anatomy?.url) else { return }
             await bundleSession.analyze(report: report, signature: inspectedSignature)
         }
-        .task(id: application.id) {
-            guard sampled != application.id else { return }
+        .task(id: application?.id) {
+            guard downloadedOverview == nil, let application, sampled != application.id else { return }
             sampled = application.id
             loading = true
             defer { loading = false }

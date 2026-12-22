@@ -233,7 +233,10 @@ struct MachOBundleAnalyzer: Sendable {
     ///   - entry: the binary the reader is looking at; always analysed, always the root.
     ///   - components: the bundle's other Mach-O components, when a bundle scan is available.
     ///     Supplying them is what makes "used by" answerable across the whole application.
-    func analyze(entry: URL, components: [AnatomyNode] = []) throws -> MachOBundleAnalysis {
+    func analyze(entry: URL, components: [AnatomyNode] = [], inspectionRoot: URL? = nil) throws -> MachOBundleAnalysis {
+        if let inspectionRoot, !MachODependencyResolver.contained(entry, in: inspectionRoot) {
+            throw CocoaError(.fileReadNoPermission)
+        }
         let entry = entry.standardizedFileURL
         var nodes: [String: MachOBundleAnalysis.Node] = [:]
         var edges: [MachOBundleAnalysis.Edge] = []
@@ -250,7 +253,8 @@ struct MachOBundleAnalyzer: Sendable {
 
         var queue: [(url: URL, depth: Int)] = [(entry, 0)]
         queue.append(contentsOf: components
-            .filter { !$0.architectures.isEmpty && $0.url.standardizedFileURL != entry }
+            .filter { component in !component.architectures.isEmpty && component.url.standardizedFileURL != entry &&
+                (inspectionRoot.map { root in MachODependencyResolver.contained(component.url, in: root) } ?? true) }
             .map { ($0.url.standardizedFileURL, 1) })
 
         var index = 0
@@ -268,7 +272,7 @@ struct MachOBundleAnalyzer: Sendable {
 
             let binary: MachOBinary
             do {
-                binary = try MachOInspector.details(at: url)
+                binary = try MachOInspector.details(at: url, inspectionRoot: inspectionRoot)
             } catch {
                 issues.append("\(url.lastPathComponent): \(error.localizedDescription)")
                 continue
