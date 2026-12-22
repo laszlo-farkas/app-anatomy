@@ -8,6 +8,8 @@ let package = Package(
     products: [.library(name: "AnatomyCore", targets: ["AnatomyCore"])],
     targets: [
         .target(name: "AnatomyCore", path: "AppAnatomy/Engine"),
-        .testTarget(name: "AnatomyCoreTests", dependencies: ["AnatomyCore"], path: "AppAnatomyTests")
+        .testTarget(name: "AnatomyCoreTests", dependencies: ["AnatomyCore"], path: "AppAnatomyTests"),
+        .target(name: "QuickLookCore", path: "QuickLookPreview", exclude: ["Info.plist", "QuickLookPreview.entitlements", "PreviewViewController.swift"]),
+        .testTarget(name: "QuickLookCoreTests", dependencies: ["QuickLookCore"], path: "QuickLookPreviewTests")
     ]
 )

@@ -88,6 +88,12 @@ Choose **Inspect Contained Apps** to inspect the actual application bundles insi
 
 Deep inspection has conservative resource and format limits, including a 256 MiB ZIP32 archive limit, 2 GiB expanded-data budget, support for flat XAR packages and unencrypted disk images without a license prompt. Unsupported or incomplete data is labelled, not treated as a security verdict. Runtime, actual granted permissions, and installed-app state are unavailable before installation. A VirusTotal report can be opened only after explicit confirmation using the SHA-256 file digest, never uploading the file.
 
+### Finder Quick Look
+
+Select a ZIP, flat PKG or DMG in Finder and press **Space**. App Anatomy provides a native, read-only Quick Look preview with file size, modified date, recognized container marker, recorded source host and quarantine hints. For files up to 8 MiB, the preview can display the exact SHA-256 fingerprint. Larger files deliberately omit hashing in Finder; open App Anatomy for full inspection. The preview never mounts, extracts, executes or makes network requests. macOS manages Quick Look extensions in System Settings.
+
+![App Anatomy Quick Look preview of Cursor's disk image](docs/screenshots/quicklook-dark.webp)
+
 See the [development roadmap](docs/ROADMAP.md) for subsequent inspection and automation features.
 
 ## Build and run
@@ -98,11 +104,13 @@ There are no third-party runtime dependencies.
 ```bash
 brew install xcodegen
 make build
-open '.build/release/Build/Products/Release/App Anatomy.app'
+open '.build/local-development/Build/Products/Release/App Anatomy.app'
 ```
 
 The local Release build contains Apple Silicon and Intel slices and receives an ad-hoc
-signature. It is not a Developer ID-signed or notarized distribution build.
+signature under a separate development bundle identifier (including its Finder extension),
+so it does not claim the distribution extension’s sandbox container. It is not a
+Developer ID-signed or notarized distribution build.
 Alternatively, run `make open` and build the AppAnatomy scheme in Xcode.
 `project.yml` is authoritative; the generated Xcode project is not versioned.
 The app icon is generated from `artwork/AppIcon.png` with `make icon`; the generated set

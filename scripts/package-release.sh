@@ -18,10 +18,25 @@ app="$stage/App Anatomy.app"
 ditto '.build/release/Build/Products/Release/App Anatomy.app' "$app"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" == "$version" ]]
 helper="$app/Contents/Helpers/AppAnatomyUpdater"
+preview="$app/Contents/PlugIns/AppAnatomyPreview.appex"
+preview_binary="$preview/Contents/MacOS/AppAnatomyPreview"
+preview_entitlements="QuickLookPreview/QuickLookPreview.entitlements"
+# A development bundle must never be published under the release tag.
+[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" == com.laszlo-farkas.appanatomy ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$preview/Contents/Info.plist")" == com.laszlo-farkas.appanatomy.downloadpreview ]]
 lipo "$app/Contents/MacOS/App Anatomy" -verify_arch arm64
 lipo "$app/Contents/MacOS/App Anatomy" -verify_arch x86_64
 lipo "$helper" -verify_arch arm64
 lipo "$helper" -verify_arch x86_64
+lipo "$preview_binary" -verify_arch arm64
+lipo "$preview_binary" -verify_arch x86_64
+# Sign every nested executable before the containing app.
+codesign --force --keychain "$NOTARY_KEYCHAIN" --sign "$SIGNING_IDENTITY" --options runtime --timestamp --entitlements "$preview_entitlements" "$preview"
+codesign --verify --strict "$preview"
+codesign -d --entitlements :- "$preview" > "$base/preview-entitlements.plist" 2>/dev/null
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$base/preview-entitlements.plist")" == true ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.files.user-selected.read-only' "$base/preview-entitlements.plist")" == true ]]
+! /usr/libexec/PlistBuddy -c 'Print :com.apple.security.network.client' "$base/preview-entitlements.plist" >/dev/null 2>&1
 codesign --force --keychain "$NOTARY_KEYCHAIN" --sign "$SIGNING_IDENTITY" --options runtime --timestamp "$helper"
 codesign --force --keychain "$NOTARY_KEYCHAIN" --sign "$SIGNING_IDENTITY" --options runtime --timestamp "$app"
 codesign --verify --deep --strict "$app"
