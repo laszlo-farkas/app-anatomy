@@ -471,6 +471,30 @@ final class OpenFilesPresentationTests: XCTestCase {
         XCTAssertEqual(matches("nothing-like-this"), [])
     }
 
+    func testIndexedSearchMatchesReferenceForSharedObjectsAndProcessIdentities() {
+        let readings = [
+            reading([descriptor(pid: 10, fd: 3, path: "/private/tmp/Alpha", inode: 1),
+                     descriptor(pid: 10, fd: 4, path: "/private/tmp/Beta", inode: 2)],
+                    pid: 10, name: "First Helper", component: "Contents/MacOS/Worker"),
+            reading([descriptor(pid: 11, fd: 5, path: "/private/tmp/Gamma", inode: 1),
+                     descriptor(pid: 11, fd: 6, path: "/private/tmp/Delta", inode: 3)],
+                    pid: 11, name: "Second Helper"),
+            // Preserve the established first-reading semantics even for repeated identities.
+            reading([], pid: 10, name: "Z Last", component: "Hidden Name"),
+        ]
+        let observation = snapshot(readings)
+        for query in ["alpha", "GAMMA", "helper", "first", "second", "worker",
+                      "beta", "delta", "Hidden Name", "missing"] {
+            let expected = observation.objects.filter {
+                OpenFilesPresentation.matches($0, query: query, snapshot: observation)
+            }.map(\.id)
+            let result = OpenFilesPresentation(snapshot: observation, hasSampled: true,
+                                               searchText: query)
+            XCTAssertEqual(result.groups.flatMap { $0.objects.map(\.id) }, expected, query)
+            XCTAssertEqual(result.matchedObjectCount, expected.count, query)
+        }
+    }
+
     func testAnObjectMatchesOnAnyOfItsObservedPaths() {
         let readings = [
             reading([descriptor(pid: 10, fd: 3, path: inHome("Documents/notes.db"), inode: 900)],

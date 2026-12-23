@@ -124,9 +124,25 @@ struct OpenFilesPresentation: Sendable {
         self.searchText = searchText
 
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matching = query.isEmpty
-            ? snapshot.objects
-            : snapshot.objects.filter { Self.matches($0, query: query, snapshot: snapshot) }
+        let matching: [OpenFileRecord]
+        if query.isEmpty {
+            matching = snapshot.objects
+        } else {
+            // Search each process name and component only once for this snapshot and query.
+            // Keep the first reading for an identity, just as snapshot.reading(_:) does.
+            var seen: Set<ProcessIdentity> = []
+            var matchingProcesses: Set<ProcessIdentity> = []
+            for reading in snapshot.readings where seen.insert(reading.process).inserted {
+                if reading.processName.localizedCaseInsensitiveContains(query)
+                    || reading.component?.localizedCaseInsensitiveContains(query) == true {
+                    matchingProcesses.insert(reading.process)
+                }
+            }
+            matching = snapshot.objects.filter { record in
+                record.descriptors.contains { matchingProcesses.contains($0.process) }
+                    || record.observedPaths.contains { $0.path.localizedCaseInsensitiveContains(query) }
+            }
+        }
         matchedObjectCount = matching.count
 
         var byRelationship: [FileRelationship: [OpenFileRecord]] = [:]
