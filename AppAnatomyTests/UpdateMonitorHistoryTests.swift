@@ -75,6 +75,41 @@ final class UpdateMonitorHistoryTests: XCTestCase {
         XCTAssertEqual(try UpdateMonitorHistory.decoded(original),history)
     }
 
+    func testSnapshotByteBudgetBoundaryPreservesHistory() throws {
+        // Count all three existing evidence sections, not their JSON
+        // representation; exercise the exact 512 KiB boundary.
+        let baseline = evidence()
+        guard case .complete(let declarations) = baseline.declarations,
+              case .complete(let jobs) = baseline.launchd else { return XCTFail("Fixture unavailable") }
+        var nonComponentBytes = 0
+        for row in declarations {
+            nonComponentBytes += row.component.utf8.count + row.category.utf8.count + row.key.utf8.count
+        }
+        for row in jobs {
+            nonComponentBytes += row.path.utf8.count + row.kind.utf8.count + row.label.utf8.count
+            nonComponentBytes += row.bundledProgram?.utf8.count ?? 0
+        }
+        let count = 600
+        let kind = "Main Executable"
+        func inventory(extra: Int) -> Set<UpdateMonitorEvidence.Component> {
+            let bytes = 512 * 1024 - nonComponentBytes - count * kind.utf8.count + extra
+            return Set((0..<count).map { index in
+                let prefix = "Contents/Resources/fixture-\(index)/"
+                let length = bytes / count + (index < bytes % count ? 1 : 0)
+                let path = prefix + String(repeating: "a", count: length - prefix.utf8.count)
+                return .init(path: path, kind: kind)
+            })
+        }
+        var history = UpdateMonitorHistory()
+        let exact = evidence(components: .complete(inventory(extra: 0)))
+        XCTAssertEqual(history.record(.accepted(exact),approvedScope:a,attemptedAt:now,explicitlyApproved:true),.recorded)
+        let saved = try history.encoded()
+        XCTAssertEqual(try UpdateMonitorHistory.decoded(saved),history)
+        let over = evidence(offset:1,version:"2.5",components:.complete(inventory(extra:1)))
+        XCTAssertEqual(history.record(.accepted(over),approvedScope:a,attemptedAt:over.inspectedAt,explicitlyApproved:true),.capacity)
+        XCTAssertEqual(try history.encoded(),saved)
+    }
+
     func testRedactedStrictCanonicalCodecRejectsWrongMetadata() throws {
         var history=UpdateMonitorHistory()
         let first=evidence()

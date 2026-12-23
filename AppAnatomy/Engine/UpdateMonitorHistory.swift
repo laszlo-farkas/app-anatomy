@@ -141,10 +141,23 @@ struct UpdateMonitorHistory: Equatable, Sendable {
             guard Set(components.rows.map(\.path)).count == components.rows.count,
                   Set(launchd.rows.map(\.path)).count == launchd.rows.count else { throw PersistenceError.invalid }
             // Bound one row collection as well as the entire encoded history.
-            let size = components.rows.reduce(0) { $0 + $1.path.utf8.count + $1.kind.utf8.count } +
-                declarations.rows.reduce(0) { $0 + $1.component.utf8.count + $1.category.utf8.count + $1.key.utf8.count } +
-                launchd.rows.reduce(0) { $0 + $1.path.utf8.count + $1.kind.utf8.count + $1.label.utf8.count + ($1.bundledProgram?.utf8.count ?? 0) } +
-                (nestedCode?.rows.reduce(0) { $0+$1.path.utf8.count+$1.kind.utf8.count+$1.fingerprint.utf8.count } ?? 0)
+            // Keep each reduction independently typed. Older/slower Swift
+            // compilers can exhaust expression-solving time for the combined
+            // generic reductions; the byte-counting policy is unchanged.
+            let componentBytes: Int = components.rows.reduce(0) { total, row in
+                total + row.path.utf8.count + row.kind.utf8.count
+            }
+            let declarationBytes: Int = declarations.rows.reduce(0) { total, row in
+                total + row.component.utf8.count + row.category.utf8.count + row.key.utf8.count
+            }
+            let launchdBytes: Int = launchd.rows.reduce(0) { total, row in
+                let programBytes = row.bundledProgram?.utf8.count ?? 0
+                return total + row.path.utf8.count + row.kind.utf8.count + row.label.utf8.count + programBytes
+            }
+            let nestedBytes: Int = nestedCode?.rows.reduce(0) { total, row in
+                total + row.path.utf8.count + row.kind.utf8.count + row.fingerprint.utf8.count
+            } ?? 0
+            let size = componentBytes + declarationBytes + launchdBytes + nestedBytes
             guard size <= 512 * 1024 else { throw PersistenceError.capacity }
             return .init(scope: scope, inspectedAt: Date(timeIntervalSinceReferenceDate: inspectedAt),
                          version: version, build: build, components: c, declarations: d,
