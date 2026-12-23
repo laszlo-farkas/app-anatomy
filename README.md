@@ -22,8 +22,8 @@
   <img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-$5-FF8406?style=for-the-badge&logo=buymeacoffee&logoColor=white" alt="Buy me a coffee ($5)">
 </a>
 &nbsp;
-<a href="https://paypal.me/laszlofarkas78/8USD">
-  <img src="https://img.shields.io/badge/Buy%20me%20a%20beer-$8-D48E27?style=for-the-badge&logo=beer&logoColor=white" alt="Buy me a beer ($8)">
+<a href="https://paypal.me/laszlofarkas78">
+  <img src="https://img.shields.io/badge/Support%20this%20project-Any%20amount-168B75?style=for-the-badge&logo=paypal&logoColor=white" alt="Support this project (choose any amount)">
 </a>
 
 <br>
@@ -226,8 +226,8 @@ Optional PayPal tips help support development, signing, and macOS compatibility.
   <img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-$5-FF8406?style=for-the-badge&logo=buymeacoffee&logoColor=white" alt="Buy me a coffee ($5)">
 </a>
 &nbsp;
-<a href="https://paypal.me/laszlofarkas78/8USD">
-  <img src="https://img.shields.io/badge/Buy%20me%20a%20beer-$8-D48E27?style=for-the-badge&logo=beer&logoColor=white" alt="Buy me a beer ($8)">
+<a href="https://paypal.me/laszlofarkas78">
+  <img src="https://img.shields.io/badge/Support%20this%20project-Any%20amount-168B75?style=for-the-badge&logo=paypal&logoColor=white" alt="Support this project (choose any amount)">
 </a>
 
 ## License
