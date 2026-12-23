@@ -40,15 +40,32 @@ Inspect a download before installing it, or pick an installed app and look insid
 
 ## Watch the demo
 
-<a href="https://youtu.be/KCJfXYOnFkE">
-  <img src="https://i.ytimg.com/vi/KCJfXYOnFkE/maxresdefault.jpg" width="640" alt="Play the 34-second App Anatomy trailer on YouTube" />
-</a>
-
-[Watch the 34-second trailer](https://youtu.be/KCJfXYOnFkE) · [Watch the full walkthrough](https://youtu.be/qac42ak1TIY)
-
-[Watch pre-install inspection & Finder Quick Look (3:40)](https://youtu.be/ej7iRDqDHa8) · [Watch on the website](https://laszlo-farkas.com/apps/app-anatomy/#pre-install)
-
-[Watch 0.1.4: Local AI, Siri, Update Monitor & MCP (3:19)](https://youtu.be/yfw-uC-1org) · [Watch on the website](https://laszlo-farkas.com/apps/app-anatomy/#ai-walkthrough)
+<table>
+  <tr>
+    <td align="center">
+      <a href="https://youtu.be/yfw-uC-1org"><img src="https://i.ytimg.com/vi/yfw-uC-1org/maxresdefault.jpg" width="360" alt="Play App Anatomy 0.1.4 · Local AI, Siri, Update Monitor &amp; MCP on YouTube" /></a><br />
+      <strong>0.1.4 · Local AI, Siri, Update Monitor &amp; MCP</strong><br />
+      <a href="https://youtu.be/yfw-uC-1org">▶ Watch on YouTube (3:19)</a> · <a href="https://laszlo-farkas.com/apps/app-anatomy/#ai-walkthrough">Website</a>
+    </td>
+    <td align="center">
+      <a href="https://youtu.be/ej7iRDqDHa8"><img src="https://i.ytimg.com/vi/ej7iRDqDHa8/maxresdefault.jpg" width="360" alt="Play App Anatomy Pre-install inspection &amp; Finder Quick Look on YouTube" /></a><br />
+      <strong>Pre-install inspection &amp; Finder Quick Look</strong><br />
+      <a href="https://youtu.be/ej7iRDqDHa8">▶ Watch on YouTube (3:40)</a> · <a href="https://laszlo-farkas.com/apps/app-anatomy/#pre-install">Website</a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <a href="https://youtu.be/qac42ak1TIY"><img src="https://i.ytimg.com/vi/qac42ak1TIY/maxresdefault.jpg" width="360" alt="Play App Anatomy Full walkthrough on YouTube" /></a><br />
+      <strong>Full walkthrough</strong><br />
+      <a href="https://youtu.be/qac42ak1TIY">▶ Watch on YouTube (1:47)</a> · <a href="https://laszlo-farkas.com/apps/app-anatomy/#walkthrough">Website</a>
+    </td>
+    <td align="center">
+      <a href="https://youtu.be/KCJfXYOnFkE"><img src="https://i.ytimg.com/vi/KCJfXYOnFkE/maxresdefault.jpg" width="360" alt="Play App Anatomy Trailer on YouTube" /></a><br />
+      <strong>Trailer</strong><br />
+      <a href="https://youtu.be/KCJfXYOnFkE">▶ Watch on YouTube (0:34)</a>
+    </td>
+  </tr>
+</table>
 
 ## Install and update
 
