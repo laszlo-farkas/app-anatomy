@@ -90,9 +90,58 @@ Choose **Inspect Contained Apps** to inspect the actual application bundles insi
 
 Deep inspection has conservative resource and format limits, including a 256 MiB ZIP32 archive limit, 2 GiB expanded-data budget, support for flat XAR packages and unencrypted disk images without a license prompt. Unsupported or incomplete data is labelled, not treated as a security verdict. Runtime, actual granted permissions, and installed-app state are unavailable before installation. A VirusTotal report can be opened only after explicit confirmation using the SHA-256 file digest, never uploading the file.
 
+For a selected regular file or executable in an installed app, open the component inspector and choose **Compute SHA-256**. The fingerprint is calculated from that exact file, not a component-tree or folder digest. A separate **Look up hash on VirusTotal…** confirmation displays that exact SHA-256 and revalidates the inspected path before opening the browser. Symbolic links, hard-link aliases, special files, partial reads and changed files are refused. No background lookup, file upload or VirusTotal verdict is produced by App Anatomy.
+
+The following extended inspection, monitoring, on-device review and MCP features require App Anatomy **0.1.4 or newer**. See [GitHub Releases](https://github.com/laszlo-farkas/app-anatomy/releases) for the latest downloadable version.
+
+### Launchd declarations
+
+The Relationship Map distinguishes Launch Agents and Launch Daemons shipped in the inspected bundle from related plist files found outside an installed bundle. Inspect a node to see its declared label, executable and available launch settings. A bundle-relative executable links to a binary only when the same bundle inspection already identified it. Only the effective program field is treated as an executable reference; arbitrary arguments and environment strings do not establish attribution. A related external launchd declaration links only to an exact already-inspected helper path. These are static declarations, not proof of installation, registration, enablement or an active process; launchd runtime state is not checked. Unreadable declarations and bounded scans are reported as incomplete. App Anatomy does not load, unload, start or stop jobs.
+
+### Download provenance and local observations
+
+Open **Bundle Details** for an installed application to see the local download-source metadata and the recorded quarantine date, when available. The **Downloads** inspector and Finder preview use the same bounded metadata reader. Only normalized HTTP(S) host names and the recorded quarantine date are displayed; full URL paths, credentials, query strings, and quarantine identifiers are not retained in the report. Missing metadata is distinguished from unavailable metadata.
+
+Use **Save Observation** in Bundle Details to retain a local snapshot for the selected, locally signature-verified installed application. Repeated identical observations update the last-observed time rather than making duplicates. History is scoped to the inspected location and signing identity, limited to 20 observations per scope and 200 overall, and can be removed with **Clear This History**. It is an owner-only local file, not browser download history; nothing is collected automatically or uploaded. These are unverified provenance hints, not proof of origin, installation date, or safety.
+
+### Update Monitor
+
+In **Bundle Details**, explicitly enable monitoring for an installed app with a locally verified signing identity. App Anatomy stores that reviewed path and signing scope locally and checks opted-in apps at most hourly, while an inspection window is open. Checks pause when the last window closes; enrollment survives reopening. Disable monitoring to stop future checks, or explicitly clear that app's history. Up to 32 enrolled paths and 12 distinct snapshots per history scope are supported within bounded local stores. No login agent, host-wide automatic enrollment or uploads.
+
+Compare verified version/build, root signature fingerprint, embedded component inventory, declared privacy usage and bundled launchd declarations. A changed root signature fingerprint can reveal a different signed build even when the displayed version is unchanged; it is derived from local root code-directory values, not an exhaustive per-component or whole-file hash. The monitor also separately validates up to 32 eligible nested code candidates offline and compares their selected code-directory fingerprints at exact relative paths, including additions, removals and changed fingerprints. Unreadable, unsigned, aliased or over-budget candidate sets are not comparable; static libraries and the root executable are not part of this nested comparison. Incomplete evidence is not comparable. A changed or invalid signer requires a new review. The monitor also compares catalogued, active signing-capability keys returned for the selected root code architecture when available; it does not retain entitlement values or compare nested code capabilities. A declaration or signing capability is not a granted permission. Actual permissions and network endpoint changes are not monitored here. Local verification is not a notarization, revocation or malware verdict.
+
+### On-device update review
+
+After two distinct verified snapshots, choose **Explain Changes** in Update Monitor. On a Mac with Apple Intelligence available, the on-device system model chooses a review focus from bounded comparison counts and known privacy areas. App Anatomy renders only evidence-derived explanations and retains the other facts. No app identifiers, paths, raw declarations, or entitlement values are supplied to the model. There is no cloud fallback, automatic inference, model conversation storage or malware verdict. When Apple Intelligence is unavailable or cannot select a supported focus, the ordinary verified comparison remains available.
+
+### Siri, Shortcuts and Spotlight
+
+Four native App Shortcuts open the corresponding local App Anatomy view. Try “Inspect an application with App Anatomy”, “Inspect a download with App Anatomy”, “Review privacy with App Anatomy”, or “Review app changes with App Anatomy”. In Shortcuts, the application actions accept an optional exact application name; ambiguous names are left for selection in the app. Download inspection opens the native file chooser. Update Monitor opens the Bundle Details view; it does not turn monitoring on.
+
+These initial authenticated App Intents require accepted App Anatomy terms and open the foreground app to review evidence. They do not read findings aloud, export sensitive details, start another application, grant permissions, or invoke a model. Siri availability and spoken language support depend on the Mac and system settings.
+
+### Read-only MCP for AI clients
+
+The App Anatomy bundle includes a small native stdio MCP server. Explicitly configure one physical, locally signature-verified installed application as the scope. For example, in a client with a standard MCP configuration:
+
+```json
+{
+  "mcpServers": {
+    "app-anatomy": {
+      "command": "/Applications/App Anatomy.app/Contents/Helpers/AppAnatomyMCP",
+      "args": ["--app", "/Applications/App Anatomy.app"]
+    }
+  }
+}
+```
+
+The server captures one offline, immutable static snapshot at startup and exposes six versioned read-only tools: summary, components, declared privacy usage, bundled launchd declarations, root signed capability keys and verified nested signature fingerprints. Detail rows are paginated. The client cannot change the path or call a general-purpose file reader, shell, installer, network lookup or live monitor. No app is launched, no history is changed, and no data is uploaded by App Anatomy. No raw permission database, absolute filesystem path fields, raw usage strings, or entitlement values are exported. Relative names are untrusted evidence. Restart the server to obtain a new snapshot.
+
+The server supports the [MCP 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25) and earlier compatible handshake over stdio. Configure only clients you trust with the selected app's static evidence; the client may send tool responses to its chosen model or provider. This initial MCP integration is scoped to verified installed bundles, not archive analysis or saved Update Monitor history. To build just the server from source, generate the Xcode project and build the `AppAnatomyMCP` target.
+
 ### Finder Quick Look
 
-Select a ZIP, flat PKG or DMG in Finder and press **Space**. App Anatomy provides a native, read-only Quick Look preview with file size, modified date, recognized container marker, recorded source host and quarantine hints. For files up to 8 MiB, the preview can display the exact SHA-256 fingerprint. Larger files deliberately omit hashing in Finder; open App Anatomy for full inspection. The preview never mounts, extracts, executes or makes network requests. macOS manages Quick Look extensions in System Settings.
+Select a ZIP, flat PKG or DMG in Finder and press **Space**. App Anatomy provides a native, read-only Quick Look preview with file size, modified date, recognized container marker, recorded source hosts and quarantine date/status. For files up to 8 MiB, the preview can display the exact SHA-256 fingerprint. Larger files deliberately omit hashing in Finder; open App Anatomy for full inspection. The preview never mounts, extracts, executes or makes network requests. macOS manages Quick Look extensions in System Settings.
 
 ![App Anatomy Quick Look preview of Cursor's disk image](docs/screenshots/quicklook-dark.webp)
 
@@ -126,6 +175,8 @@ make verify
 xcodebuild -project AppAnatomy.xcodeproj -scheme AppAnatomy \
   -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO test
 ```
+
+Optional release-witness tests require explicitly supplied, independently verified App Anatomy 0.1.3 and 0.1.2 app bundles. Set `APP_ANATOMY_UPDATE_MONITOR_FIXTURE` and `APP_ANATOMY_UPDATE_MONITOR_PREVIOUS_FIXTURE` to their absolute extracted paths; the original bundles are not modified or launched. `AA_PUBLIC_SIGNED_PROVENANCE_FIXTURE` enables the optional provenance witness. Ordinary regression tests run without these artifacts.
 
 `make verify` runs the same UI-independent engine tests and compiles all native sources.
 The fixture suite covers plist parsing, discovery/import validation, traversal limits,

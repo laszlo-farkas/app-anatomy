@@ -4,13 +4,16 @@ struct PackageInspectionView: View {
     let url: URL
     var embedded = false
     @Environment(\.dismiss) private var dismiss
+    @State private var presentation = PackageInspectionPresentation()
     @State private var report: PackageInspection?
     @State private var error: String?
     @State private var confirmLookup = false
+    @State private var lookupReview: PackageInspectionPresentation.Review?
     @State private var search = ""
     @State private var containedApps: [ArchiveZIPPayload.DownloadedApp] = []
     @State private var installerInventory: InstallerPackageInventory?
     @State private var confirmInstallerTrust = false
+    @State private var installerReview: PackageInspectionPresentation.Review?
     @State private var installerTrust: PackageInspection.Capture?
     @State private var installerTrustError: String?
     @State private var trustTask: Task<Void, Never>?
@@ -42,28 +45,16 @@ struct PackageInspectionView: View {
                                 if let modified = report.modified {
                                     LabeledContent("Modified", value: modified.formatted())
                                 }
-                                Text("Download provenance").font(.headline)
-                                if report.downloadSources.isEmpty {
-                                    Text("No recorded download source available.").foregroundStyle(.secondary)
-                                } else {
-                                    ForEach(Array(report.downloadSources.enumerated()), id: \.offset) { _, source in
-                                        Text(safeSource(source)).textSelection(.enabled)
-                                    }
-                                }
-                                LabeledContent("Quarantine metadata", value: report.quarantine == nil ? "Not recorded" : "Recorded")
-                                if let quarantine = report.quarantine {
-                                    Text(quarantine).font(.caption.monospaced()).textSelection(.enabled)
-                                }
-                                Text("Provenance is local metadata, not proof of origin or safety.")
-                                    .font(.caption).foregroundStyle(.secondary)
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        BundleProvenanceCard(observation: report.provenance)
                         GroupBox("File fingerprint") {
                             VStack(alignment: .leading, spacing: 8) {
                                 if let hash = report.sha256 {
                                     Text(hash).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                                     Button("Look up hash on VirusTotal…", systemImage: "arrow.up.right.square") {
-                                        confirmLookup = true
+                                        lookupReview = presentation.prepare(.virusTotal, report: report)
+                                        confirmLookup = lookupReview != nil
                                     }.disabled(report.virusTotalURL == nil)
                                     Text("Only the SHA-256 hash is shared when you choose to open the external report. The file is never uploaded.")
                                         .font(.caption).foregroundStyle(.secondary)
@@ -106,7 +97,8 @@ struct PackageInspectionView: View {
                                         ProgressView("Checking original package with macOS…")
                                     } else {
                                         Button(installerTrust == nil ? "Check Installer Signature…" : "Recheck Installer Signature…", systemImage: "signature") {
-                                            confirmInstallerTrust = true
+                                            installerReview = presentation.prepare(.installerTrust, report: report)
+                                            confirmInstallerTrust = installerReview != nil
                                         }.disabled(report.sha256 == nil)
                                     }
                                     if let installerTrust {
@@ -155,32 +147,59 @@ struct PackageInspectionView: View {
         }
         .padding(24)
         .frame(width: embedded ? nil : (showDeepGraph ? 1050 : 720), height: embedded ? nil : (showDeepGraph ? 720 : 650))
-        .onDisappear { deepTask?.cancel(); trustTask?.cancel() }
+        .onDisappear {
+            presentation.invalidate()
+            deepTask?.cancel(); trustTask?.cancel()
+            confirmLookup = false; confirmInstallerTrust = false
+            lookupReview = nil; installerReview = nil
+        }
         .task(id: url) {
             let input = url
+            let request = presentation.begin(input)
+            // Reloads of the same selected URL are new reviewed evidence.
+            // Old nested results and pending external reviews are not reused.
+            deepTask?.cancel(); trustTask?.cancel()
+            report = nil; error = nil; containedApps = []; installerInventory = nil
+            installerTrust = nil; installerTrustError = nil; deepError = nil
+            showDeepGraph = false; search = ""
+            confirmLookup = false; confirmInstallerTrust = false
+            lookupReview = nil; installerReview = nil
             let worker = Task.detached(priority: .userInitiated) { try PackageInspection.inspect(input) }
             do {
-                report = try await withTaskCancellationHandler {
+                let value = try await withTaskCancellationHandler {
                     try await worker.value
                 } onCancel: { worker.cancel() }
-            } catch is CancellationError {} catch { self.error = error.localizedDescription }
-        }
-        .confirmationDialog("Check the original installer signature using macOS?", isPresented: $confirmInstallerTrust) {
-            Button("Check Signature") { if let report { startInstallerTrustCheck(report) } }
-        } message: {
-            Text("Apple's trust services may be contacted. The installer is not uploaded, executed or installed.")
-        }
-        .confirmationDialog("Share the SHA-256 hash with VirusTotal?", isPresented: $confirmLookup) {
-            Button("Open VirusTotal") {
-                if let link = report?.virusTotalURL { openURL(link) }
+                guard !Task.isCancelled, presentation.publish(value, for: request) else { return }
+                report = value
+            } catch is CancellationError {} catch {
+                guard !Task.isCancelled, presentation.isCurrent(request) else { return }
+                self.error = error.localizedDescription
             }
-        } message: {
-            Text("This opens your browser and sends the file fingerprint to VirusTotal, not the file itself.")
+        }
+        .confirmationDialog("Check the original installer signature using macOS?",
+                            isPresented: $confirmInstallerTrust, presenting: installerReview) { reviewed in
+            Button("Check Signature") {
+                if let report, presentation.consume(reviewed, action: .installerTrust, report: report) {
+                    startInstallerTrustCheck(report)
+                }
+            }
+        } message: { reviewed in
+            Text("Apple's trust services may be contacted for this reviewed SHA-256: \(reviewed.digest). The installer is not uploaded, executed or installed.")
+        }
+        .confirmationDialog("Share the SHA-256 hash with VirusTotal?", isPresented: $confirmLookup,
+                            presenting: lookupReview) { reviewed in
+            Button("Open VirusTotal") {
+                if let report, presentation.consume(reviewed, action: .virusTotal, report: report),
+                   let link = report.virusTotalURL { openURL(link) }
+            }
+        } message: { reviewed in
+            Text("This opens your browser and sends only the reviewed SHA-256: \(reviewed.digest), not the file itself.")
         }
     }
 
     private func startInstallerTrustCheck(_ report: PackageInspection) {
-        guard report.kind == .pkg, let digest = report.sha256, trustTask == nil else { return }
+        guard let request = presentation.current, presentation.matches(report, request: request),
+              report.kind == .pkg, let digest = report.sha256, trustTask == nil else { return }
         installerTrust = nil
         installerTrustError = nil
         let input = url
@@ -191,9 +210,9 @@ struct PackageInspectionView: View {
             }
             do {
                 let capture = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
-                if !Task.isCancelled { installerTrust = capture }
+                if !Task.isCancelled, presentation.isCurrent(request) { installerTrust = capture }
             } catch is CancellationError {} catch {
-                if !Task.isCancelled { installerTrustError = DownloadInspectionFailure.message(error) }
+                if !Task.isCancelled, presentation.isCurrent(request) { installerTrustError = DownloadInspectionFailure.message(error) }
             }
         }
     }
@@ -204,7 +223,8 @@ struct PackageInspectionView: View {
     }
 
     private func startDeepInspection(_ report: PackageInspection) {
-        guard !analyzingApps, let digest = report.sha256 else { return }
+        guard let request = presentation.current, presentation.matches(report, request: request),
+              !analyzingApps, let digest = report.sha256 else { return }
         analyzingApps = true
         cancellingApps = false
         deepError = nil
@@ -234,6 +254,7 @@ struct PackageInspectionView: View {
                 let result = try await withTaskCancellationHandler {
                     try await worker.value
                 } onCancel: { worker.cancel() }
+                guard presentation.isCurrent(request) else { return }
                 guard !Task.isCancelled else {
                     deepError = "Inspection cancelled. No contained app report was generated."
                     return
@@ -243,10 +264,14 @@ struct PackageInspectionView: View {
                 if result.apps.isEmpty { deepError = "No application bundle was found in the reviewed container." }
                 else { showDeepGraph = true }
             } catch is CancellationError {
-                deepError = "Inspection cancelled. No contained app report was generated."
+                if presentation.isCurrent(request) {
+                    deepError = "Inspection cancelled. No contained app report was generated."
+                }
             } catch {
-                // Cleanup failure is significant even if cancellation was requested.
-                deepError = DownloadInspectionFailure.message(error)
+                // Never publish the retired selection's result into the new one.
+                if presentation.isCurrent(request) {
+                    deepError = DownloadInspectionFailure.message(error)
+                }
             }
         }
     }
@@ -257,19 +282,6 @@ struct PackageInspectionView: View {
         case .dmg: "Inspect a private, read-only disk image and detach it after analysis. Local signing evidence is checked when available; runtime and online trust are not assessed."
         case .pkg: "Expand the package in private storage without installation or running package scripts. Inspect script names, declared BOM paths and other payload files. Local app signing evidence describes the verified extracted bundle, not the installer or installation result."
         }
-    }
-
-    private func safeSource(_ source: String) -> String {
-        guard var parts = URLComponents(string: source),
-              let scheme = parts.scheme?.lowercased(),
-              ["https", "http"].contains(scheme), parts.host != nil else {
-            return "Recorded source (details hidden)"
-        }
-        parts.user = nil
-        parts.password = nil
-        parts.query = nil
-        parts.fragment = nil
-        return parts.string ?? "Recorded source (details hidden)"
     }
 
     private func filteredDetails(_ details: String) -> String {

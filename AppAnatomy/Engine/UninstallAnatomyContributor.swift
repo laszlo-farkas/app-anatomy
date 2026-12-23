@@ -40,6 +40,12 @@ struct UninstallAnatomyContributor: Sendable {
         entities.append(applicationEntity)
         let applicationID = applicationEntity.id
 
+        // The related-file report already has the exact referenced paths.
+        // Do not open files or invent a new node from a launchd string here.
+        let declaredTargets = Dictionary(grouping: report.related.files.filter {
+            !$0.isDirectory && [.privilegedHelper, .helperTool, .updater].contains($0.category) &&
+            $0.evidence.contains { $0.kind == .launchdReference && $0.isAffirmative && $0.origin == .propertyList }
+        }, by: { $0.url.path })
         for file in report.related.files {
             let entity = entity(for: file)
             entities.append(entity)
@@ -60,15 +66,18 @@ struct UninstallAnatomyContributor: Sendable {
                         detail: "macOS places the container for application group \(group) at this path.",
                         value: group, strength: .decisive)]))
             }
-            // A launchd job that names the application's executable is the strongest statement
-            // there is that the application installed it.
-            if file.category.isBackgroundComponent,
-               file.evidence.contains(where: { $0.kind == .launchdProgram || $0.kind == .launchdLabel }) {
-                relationships.append(AnatomyRelationship(
-                    from: applicationID, to: entity.id, type: .installs,
-                    evidence: file.evidence
-                        .filter { $0.kind == .launchdProgram || $0.kind == .launchdLabel }
-                        .map(Self.evidence)))
+            // A plist is static evidence of a declared job, not proof of
+            // which application installed it or of current registration.
+            // Keep the scanner's graded ownership edge rather than inventing
+            // an installation event.
+            if [.launchAgent, .launchDaemon].contains(file.category),
+               let program = file.launchDeclaration?.absoluteProgram,
+               let matches = declaredTargets[program], matches.count == 1, let target = matches.first {
+                let targetEntity = self.entity(for: target)
+                relationships.append(AnatomyRelationship(from: entity.id, to: targetEntity.id,
+                    type: .executes, evidence: [RelationshipEvidence(.plistReference, from: analyzer,
+                        detail: "The launchd declaration names this exact already-inspected helper path. This establishes only the declared executable; ownership and runtime are not established.",
+                        value: program, strength: .decisive)]))
             }
         }
 
@@ -97,6 +106,14 @@ struct UninstallAnatomyContributor: Sendable {
         }
         if file.isShared { entity.add("Shared", "Other applications may rely on this.", from: analyzer) }
         if file.requiresPrivileges { entity.add("Access", "Requires administrator rights", from: analyzer) }
+        if file.category == .launchAgent || file.category == .launchDaemon {
+            if let declaration = file.launchDeclaration {
+                declaration.addAttributes(to: &entity, source: analyzer, location: "Found outside bundle")
+            } else {
+                entity.add("Declaration", "Not parsed — attribution based on available evidence", from: analyzer)
+                entity.add("Runtime status", "Not checked — registration and running state are unknown", from: analyzer)
+            }
+        }
         if file.category.holdsPrivateData {
             // Stated plainly, because the missing size is deliberate and would otherwise read
             // as a failure to measure.

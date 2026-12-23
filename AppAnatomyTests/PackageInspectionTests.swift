@@ -156,13 +156,59 @@ final class PackageInspectionTests: XCTestCase {
     func testDownloadProvenanceIsReadWithoutChangingIt() throws {
         let archive = try fixture().appendingPathComponent("download.zip")
         try Data("fixture".utf8).write(to: archive)
-        let sources = ["https://example.test/download.zip", "https://example.test"]
+        let sources = ["https://name:secret@Example.TEST/private/path?token=key#fragment", "https://example.test", "file:///private/path", "https://downloads.example.net/file"]
         let data = try PropertyListSerialization.data(fromPropertyList: sources, format: .binary, options: 0)
         let result = data.withUnsafeBytes {
             setxattr(archive.path, "com.apple.metadata:kMDItemWhereFroms",
                      $0.baseAddress, $0.count, 0, 0)
         }
         XCTAssertEqual(result, 0)
-        XCTAssertEqual(try PackageInspection.inspect(archive).downloadSources, sources)
+        let quarantine = Data("0081;65000000;Example Browser;private-identifier".utf8)
+        XCTAssertEqual(quarantine.withUnsafeBytes { setxattr(archive.path, "com.apple.quarantine",
+            $0.baseAddress, $0.count, 0, 0) }, 0)
+        let report = try PackageInspection.inspect(archive)
+        XCTAssertEqual(report.provenance.hosts, ["example.test", "downloads.example.net"])
+        XCTAssertEqual(report.provenance.sourceStatus, .recorded)
+        XCTAssertEqual(report.provenance.quarantineStatus, .recorded)
+        XCTAssertEqual(report.provenance.recordedQuarantineDate, Date(timeIntervalSince1970: Double(0x65000000)))
+        XCTAssertEqual(try PackageInspection.inspect(archive).provenance, report.provenance)
+        for (name, expected) in [("com.apple.metadata:kMDItemWhereFroms", data), ("com.apple.quarantine", quarantine)] {
+            var bytes = Data(count: expected.count)
+            XCTAssertEqual(bytes.withUnsafeMutableBytes { getxattr(archive.path, name, $0.baseAddress, $0.count, 0, XATTR_NOFOLLOW) }, expected.count)
+            XCTAssertEqual(bytes, expected)
+        }
+    }
+
+    func testMissingAndMalformedContainerMetadataRemainDistinct() throws {
+        let archive = try fixture().appendingPathComponent("download.zip")
+        try Data("fixture".utf8).write(to: archive)
+        let absent = try PackageInspection.inspect(archive).provenance
+        XCTAssertEqual(absent.sourceStatus, .notRecorded)
+        XCTAssertEqual(absent.quarantineStatus, .notRecorded)
+        let malformed = Data("not a plist".utf8)
+        XCTAssertEqual(malformed.withUnsafeBytes { setxattr(archive.path, "com.apple.metadata:kMDItemWhereFroms",
+            $0.baseAddress, $0.count, 0, 0) }, 0)
+        let invalid = try PackageInspection.inspect(archive).provenance
+        XCTAssertEqual(invalid.sourceStatus, .unavailable)
+        XCTAssertTrue(invalid.hosts.isEmpty)
+        XCTAssertEqual(invalid.quarantineStatus, .notRecorded)
+    }
+
+    func testSnapshotRejectsReplacedPinnedIdentity() throws {
+        let root = try fixture()
+        let archive = root.appendingPathComponent("download.zip")
+        try Data("fixture".utf8).write(to: archive)
+        let fd = open(archive.path, O_RDONLY | O_NOFOLLOW)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        defer { close(fd) }
+        var original = stat()
+        XCTAssertEqual(fstat(fd, &original), 0)
+        try FileManager.default.moveItem(at: archive, to: root.appendingPathComponent("old"))
+        try Data("fixture".utf8).write(to: archive)
+        let copy = root.appendingPathComponent("copy.zip")
+        XCTAssertThrowsError(try ReviewedContainerSnapshot.copy(archive, to: copy, expectedIdentity: original)) {
+            XCTAssertEqual($0 as? ReviewedContainerSnapshot.Failure, .changed)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
     }
 }

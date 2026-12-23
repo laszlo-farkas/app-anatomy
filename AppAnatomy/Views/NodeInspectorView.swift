@@ -11,6 +11,7 @@ struct NodeInspectorView: View {
     let node: AnatomyNode
     /// The bundle's other Mach-O components, so relationships can be answered across the app.
     var components: [AnatomyNode] = []
+    var fileFingerprintSubject: ExactFileFingerprint.Subject?
     /// Takes the reader to the application's Security section, when there is one to go to.
     var showApplicationSecurity: (() -> Void)?
 
@@ -56,6 +57,10 @@ struct NodeInspectorView: View {
                 }
                 if let binary, let slice = binary.primarySlice { machO(binary, slice: slice) }
                 if let issue { Text(issue).font(.caption).foregroundStyle(.secondary) }
+                if let fileFingerprintSubject {
+                    Divider()
+                    ExactFileFingerprintCard(subject: fileFingerprintSubject).id(fileFingerprintSubject)
+                }
                 if node.kind != .symbolicLink, node.kind != .staticLibrary {
                     Button("Code Signature…", systemImage: "signature") { isShowingSignature = true }
                 }

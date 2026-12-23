@@ -72,6 +72,7 @@ final class PreviewViewController: NSViewController, @preconcurrency QLPreviewin
 struct QuickLookDownloadView: View {
     let summary: QuickLookDownloadSummary
     var body: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .center, spacing: 14) {
                 Image(systemName: "shippingbox")
@@ -91,9 +92,26 @@ struct QuickLookDownloadView: View {
                     LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: summary.byteCount, countStyle: .file))
                     LabeledContent("Modified", value: summary.modified.formatted())
                     LabeledContent("Container marker", value: summary.recognizedHeader ? "Recognized" : "Unrecognized")
-                    LabeledContent("Recorded source", value: summary.sourceHost ?? "Not recorded")
-                    LabeledContent("Quarantine metadata", value: summary.hasQuarantineMetadata ? "Recorded" : "Not recorded")
-                    Text("Local provenance hints are not proof of origin or safety.")
+                    LabeledContent("Source metadata", value: summary.provenance.sourceStatus.rawValue)
+                    if !summary.provenance.hosts.isEmpty {
+                        LabeledContent("Recorded source hosts") {
+                            VStack(alignment: .trailing, spacing: 3) {
+                                ForEach(Array(summary.provenance.hosts.prefix(3)), id: \.self) { host in
+                                    Text(verbatim: host).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                }
+                                if summary.provenance.hosts.count > 3 {
+                                    Text("Open App Anatomy for the remaining hosts.").font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    } else if summary.provenance.sourceStatus == .recorded {
+                        Text("No displayable HTTP(S) host in the recorded metadata.").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    LabeledContent("Quarantine metadata", value: summary.provenance.quarantineStatus.rawValue)
+                    if let date = summary.provenance.recordedQuarantineDate {
+                        LabeledContent("Recorded quarantine date", value: date.formatted())
+                    }
+                    Text("Local provenance hints are not proof of origin, installation date or safety.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -113,6 +131,8 @@ struct QuickLookDownloadView: View {
             Spacer(minLength: 0)
         }
         .padding(24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        }
         .frame(minWidth: 480, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
     }

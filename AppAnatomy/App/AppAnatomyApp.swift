@@ -5,6 +5,7 @@ import SwiftUI
 struct AppAnatomyApp: App {
     @State private var store = ApplicationStore()
     @State private var updates = AnatomyUpdates()
+    @State private var updateMonitor = UpdateMonitorLifecycle.local()
     @AppStorage("checkForUpdatesAutomatically") private var checksForUpdatesAutomatically = true
     @AppStorage(TermsAcceptance.key) private var acceptedTermsRevision = 0
 
@@ -17,7 +18,11 @@ struct AppAnatomyApp: App {
             if mayUseApp {
                 ContentView()
                     .environment(store)
+                    .environment(\.updateMonitorLifecycle, updateMonitor)
                     .frame(minWidth: 1180, minHeight: 760)
+                    .task(id: acceptedTermsRevision) {
+                        await updateMonitor?.runWindow(acceptedRevision: acceptedTermsRevision)
+                    }
                     .task {
                         if checksForUpdatesAutomatically { await updates.checkIfDue() }
                     }

@@ -91,13 +91,14 @@ struct BundleAnalyzer: Sendable {
             observations: observations, relationships: relationships,
             runtimes: runtimes, duplicates: duplicates, scripts: scripts, iconPath: iconPath,
             totalBytes: report.root.bytes, fileCount: report.fileCount, issues: report.issues,
-            inspectedAt: report.inspectedAt, deployment: deployment)
+            inspectedAt: report.inspectedAt, deployment: deployment, launchd: report.launchd, componentInventoryPartial: scan.partial)
     }
 
     // MARK: Discovery
 
     private struct Scan {
         var components: [BundleComponent] = []
+        var partial = false
         var directories: [BundleDirectory] = []
         var resources = BundleResourceSummary.empty
         /// Every path seen, for the runtime evidence that lives in directory names.
@@ -126,7 +127,7 @@ struct BundleAnalyzer: Sendable {
         ///   - enclosing: the nearest component this node sits inside, if any.
         ///   - language: the `.lproj` this node sits inside, if any.
         func walk(_ node: AnatomyNode, enclosing: BundleComponent?, language: String?, depth: Int) {
-            guard scan.components.count < maximumComponents, depth <= maximumDepth else { return }
+            guard scan.components.count < maximumComponents, depth <= maximumDepth else { scan.partial = true; return }
             let isDirectory = node.children != nil
             if scan.paths.count < 200_000 { scan.paths.append(node.id) }
             if !isDirectory, node.kind != .symbolicLink, node.kind != .accessRestricted {

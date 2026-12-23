@@ -486,6 +486,8 @@ struct PrivacyInspection: Sendable, Equatable {
     /// Set when the component scan hit its ceiling, so the counts are known to be partial.
     let truncated: Bool
     let inspectedAt: Date
+    /// A declaration comparison needs a fully visited inventory, not merely a nontruncated count.
+    var declarationInventoryComplete = false
 
     func category(_ category: PrivacyCategory) -> PrivacyCategorySummary? {
         categories.first { $0.category == category }
@@ -541,6 +543,6 @@ extension PrivacyInspection {
             name: name, bundleIdentifier: bundleIdentifier, version: version, categories: categories,
             components: components, manifests: manifests, aggregate: aggregate, observations: observations,
             evidence: evidence, issues: issues.map { $0.replacingOccurrences(of: url.path, with: memberPath) },
-            truncated: truncated, inspectedAt: inspectedAt)
+            truncated: truncated, inspectedAt: inspectedAt, declarationInventoryComplete: declarationInventoryComplete)
     }
 }

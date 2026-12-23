@@ -18,6 +18,7 @@ app="$stage/App Anatomy.app"
 ditto '.build/release/Build/Products/Release/App Anatomy.app' "$app"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" == "$version" ]]
 helper="$app/Contents/Helpers/AppAnatomyUpdater"
+mcp="$app/Contents/Helpers/AppAnatomyMCP"
 preview="$app/Contents/PlugIns/AppAnatomyPreview.appex"
 preview_binary="$preview/Contents/MacOS/AppAnatomyPreview"
 preview_entitlements="QuickLookPreview/QuickLookPreview.entitlements"
@@ -28,6 +29,8 @@ lipo "$app/Contents/MacOS/App Anatomy" -verify_arch arm64
 lipo "$app/Contents/MacOS/App Anatomy" -verify_arch x86_64
 lipo "$helper" -verify_arch arm64
 lipo "$helper" -verify_arch x86_64
+lipo "$mcp" -verify_arch arm64
+lipo "$mcp" -verify_arch x86_64
 lipo "$preview_binary" -verify_arch arm64
 lipo "$preview_binary" -verify_arch x86_64
 # Sign every nested executable before the containing app.
@@ -38,8 +41,12 @@ codesign -d --entitlements :- "$preview" > "$base/preview-entitlements.plist" 2>
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.files.user-selected.read-only' "$base/preview-entitlements.plist")" == true ]]
 ! /usr/libexec/PlistBuddy -c 'Print :com.apple.security.network.client' "$base/preview-entitlements.plist" >/dev/null 2>&1
 codesign --force --keychain "$NOTARY_KEYCHAIN" --sign "$SIGNING_IDENTITY" --options runtime --timestamp "$helper"
+codesign --force --keychain "$NOTARY_KEYCHAIN" --sign "$SIGNING_IDENTITY" --options runtime --timestamp "$mcp"
+codesign --verify --strict "$mcp"
 codesign --force --keychain "$NOTARY_KEYCHAIN" --sign "$SIGNING_IDENTITY" --options runtime --timestamp "$app"
 codesign --verify --deep --strict "$app"
+python3 scripts/app-intents-smoke.py "$app"
+/usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network*)' python3 scripts/mcp-smoke.py "$mcp" "$app" --version "$version"
 ditto -c -k --keepParent "$app" "$base/notary.zip"
 xcrun notarytool submit "$base/notary.zip" --keychain-profile "$NOTARY_PROFILE" --keychain "$NOTARY_KEYCHAIN" --wait --timeout 30m --output-format json > "$base/result.json"
 [[ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$base/result.json")" == Accepted ]]

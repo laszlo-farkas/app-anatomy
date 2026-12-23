@@ -88,6 +88,30 @@ struct BundleAnatomyContributor: Sendable {
                     value: nil, strength: .decisive)]))
         }
 
+        let launchd = anatomy.launchd
+        for job in launchd.jobs {
+            let url = anatomy.url.appendingPathComponent(job.relativePath)
+            var entity = AnatomyEntity.make(type: job.type, title: job.declaration.label,
+                subtitle: job.type.rawValue, identity: AnatomyIdentity(
+                    canonicalPath: (root.identity.canonicalPath ?? anatomy.url.path) + "/" + job.relativePath,
+                    componentID: job.relativePath), source: analyzer, url: url)
+            job.declaration.addAttributes(to: &entity, source: analyzer, location: "Shipped inside bundle")
+            entities.append(entity)
+            relationships.append(AnatomyRelationship(from: root.id, to: entity.id, type: .contains,
+                evidence: [RelationshipEvidence(.physicalContainment, from: analyzer,
+                    detail: "The launchd property list is shipped inside the inspected bundle; registration is not checked.",
+                    value: job.relativePath, strength: .decisive)]))
+            // Link only to a binary already established by this same bundle
+            // inspection. Never create an executable node from a plist string.
+            if case .bundleRelative(let path) = job.declaration.target,
+               let binary = componentEntities[path], binary.type == .executable {
+                relationships.append(AnatomyRelationship(from: entity.id, to: binary.id, type: .executes,
+                    evidence: [RelationshipEvidence(.plistReference, from: analyzer,
+                        detail: "BundleProgram names this already inspected executable; runtime is not observed.",
+                        value: path, strength: .decisive)]))
+            }
+        }
+
         entities += manifestEntities()
         relationships += manifestRelationships(root: root, entityIDs: entityIDs)
 
@@ -100,8 +124,8 @@ struct BundleAnatomyContributor: Sendable {
 
         return AnatomyFacts(analyzer: analyzer, entities: entities, relationships: relationships,
                             observations: observations,
-                            state: anatomy.health == .complete ? .complete : .partial,
-                            issues: anatomy.issues)
+                            state: anatomy.health == .complete && !launchd.partial ? .complete : .partial,
+                            issues: anatomy.issues + (launchd.partial ? ["Some bundled launchd declarations could not be read safely or exceeded the scan limit."] : []))
     }
 
     // MARK: The application

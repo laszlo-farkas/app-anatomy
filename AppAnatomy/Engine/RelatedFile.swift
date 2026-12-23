@@ -226,6 +226,7 @@ struct RelatedFile: Identifiable, Sendable {
     /// The helper, XPC service, group or launchd label this item belongs to, when known.
     var componentIdentifier: String?
     /// Whether something other than this application may also rely on it.
+    var launchDeclaration: LaunchdDeclaration? = nil
     var isShared = false
     /// Whether a process is running from this path right now.
     var isRunning = false

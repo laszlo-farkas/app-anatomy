@@ -10,8 +10,8 @@ settings:
     GENERATE_INFOPLIST_FILE: YES
     PRODUCT_BUNDLE_IDENTIFIER: com.laszlo-farkas.appanatomy
     PRODUCT_NAME: App Anatomy
-    MARKETING_VERSION: 0.1.3
-    CURRENT_PROJECT_VERSION: 11
+    MARKETING_VERSION: 0.1.4
+    CURRENT_PROJECT_VERSION: 12
     INFOPLIST_KEY_CFBundleDisplayName: App Anatomy
     INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -23,6 +23,7 @@ targets:
     platform: macOS
     sources:
       - path: AppAnatomy
+      - path: SharedDownloadMetadata
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.laszlo-farkas.appanatomy
@@ -32,6 +33,8 @@ targets:
     dependencies:
       - target: AppAnatomyQuickLook
         embed: true
+      - target: AppAnatomyMCP
+        embed: false
     entitlements:
       path: AppAnatomy/AppAnatomy.entitlements
     postBuildScripts:
@@ -40,9 +43,25 @@ targets:
         inputFiles:
           - $(SRCROOT)/UpdateHelper/main.swift
           - $(SRCROOT)/scripts/embed-update-helper.sh
+          - $(BUILT_PRODUCTS_DIR)/AppAnatomyMCP
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/AppAnatomyUpdater
+          - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/AppAnatomyMCP
 
+
+  AppAnatomyMCP:
+    type: tool
+    platform: macOS
+    sources:
+      - path: MCP
+      - path: AppAnatomy/Engine
+      - path: SharedDownloadMetadata
+    settings:
+      base:
+        PRODUCT_NAME: AppAnatomyMCP
+        PRODUCT_BUNDLE_IDENTIFIER: com.laszlo-farkas.appanatomy.mcp
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
 
   AppAnatomyQuickLook:
     type: app-extension
@@ -52,6 +71,7 @@ targets:
         excludes:
           - Info.plist
           - QuickLookPreview.entitlements
+      - path: SharedDownloadMetadata
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.laszlo-farkas.appanatomy.downloadpreview

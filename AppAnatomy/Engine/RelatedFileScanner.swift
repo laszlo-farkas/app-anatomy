@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Finds files that may belong to an application, and explains every match.
@@ -124,7 +125,7 @@ struct RelatedFileScanner: Sendable {
         }
 
         func record(_ url: URL, category: RelatedFile.Category, evidence: [Evidence],
-                    component: String? = nil) {
+                    component: String? = nil, declaration: LaunchdDeclaration? = nil) {
             guard !evidence.isEmpty else { return }
             let path = url.standardizedFileURL.path
             if let existing = index[path] {
@@ -132,11 +133,13 @@ struct RelatedFileScanner: Sendable {
                     files[existing].evidence.append(piece)
                 }
                 files[existing].componentIdentifier = files[existing].componentIdentifier ?? component
+                files[existing].launchDeclaration = files[existing].launchDeclaration ?? declaration
                 return
             }
             index[path] = files.count
             files.append(file(at: url, category: category, evidence: evidence,
                               component: component, owner: request.bundleIdentifier))
+            files[files.count - 1].launchDeclaration = declaration
         }
 
         for location in locations {
@@ -160,19 +163,34 @@ struct RelatedFileScanner: Sendable {
                 try Task.checkCancellation()
                 let name = url.lastPathComponent
                 guard !name.hasPrefix(".") else { continue }
-                let job = location.parsesLaunchdJobs ? Self.launchdJob(at: url) : nil
-                var evidence = job.map { launchdEvidence(in: $0, request: request) } ?? []
-                if evidence.isEmpty { evidence = identityEvidence(for: name, request: request) }
+                let job = location.parsesLaunchdJobs ? LaunchdDeclaration.readPlist(at: url) : nil
+                let declaration = job.flatMap(LaunchdDeclaration.init)
+                var evidence = declaration == nil ? [] : job.map { launchdEvidence(in: $0, request: request) } ?? []
+                if location.parsesLaunchdJobs {
+                    // A valid but unrelated job cannot be attributed from its filename.
+                    // An unreadable candidate is a weak resemblance only.
+                    if declaration == nil {
+                        guard name.hasSuffix(".plist"), !identityEvidence(for: name, request: request).isEmpty,
+                              Self.isOrdinaryProgram(url.path) else { continue }
+                        evidence = [.init(kind: .nameResemblance,
+                            description: "The filename resembles this application, but the launchd declaration could not be read.",
+                            weight: .weak, origin: .fileName)]
+                        issues.append("A matching launchd declaration could not be read safely.")
+                    } else if evidence.isEmpty { continue }
+                } else if evidence.isEmpty { evidence = identityEvidence(for: name, request: request) }
                 if !evidence.isEmpty {
-                    evidence += containedReferenceEvidence(at: url, request: request, established: evidence)
+                    if !location.parsesLaunchdJobs {
+                        evidence += containedReferenceEvidence(at: url, request: request, established: evidence)
+                    }
                     evidence += signatureEvidence(url, category: location.category)
                     record(url, category: location.category,
                            evidence: complete(evidence, at: location, request: request),
-                           component: component(for: name, request: request))
+                           component: declaration?.label ?? component(for: name, request: request),
+                           declaration: declaration)
                     // A job is judged by what it runs, so what it runs is part of the finding:
                     // the daemon plist can be deleted and still leave the helper installed.
-                    if let job {
-                        for helper in helperReferences(in: job, request: request, evidence: evidence) {
+                    if let job, declaration != nil, evidence.contains(where: { $0.isAffirmative && $0.origin == .propertyList }) {
+                        for helper in helperReferences(in: job, request: request) {
                             record(helper.url, category: helper.category,
                                    evidence: helper.evidence + signatureEvidence(helper.url, category: helper.category),
                                    component: helper.component)
@@ -382,10 +400,10 @@ struct RelatedFileScanner: Sendable {
     private func launchdEvidence(in job: [String: Any], request: Request) -> [Evidence] {
         var evidence: [Evidence] = []
         let bundlePath = request.bundleURL.standardizedFileURL.resolvingSymlinksInPath().path
-        if let program = Self.programs(in: job).first(where: { $0.hasPrefix(bundlePath + "/") || $0 == bundlePath }) {
+        if let program = Self.programs(in: job).first(where: { $0.hasPrefix(bundlePath + "/") && Self.isOrdinaryProgram($0) && MachODependencyResolver.contained(URL(fileURLWithPath: $0), in: request.bundleURL) }) {
             evidence.append(.init(kind: .launchdRunsApplication,
-                                  description: "Runs \((program as NSString).lastPathComponent) from inside this application bundle.",
-                                  weight: .decisive, origin: .propertyList))
+                                  description: "Declares \((program as NSString).lastPathComponent) inside this application bundle as its executable; job ownership and runtime are not established.",
+                                  weight: .strong, origin: .propertyList))
         }
 
         if let label = job["Label"] as? String {
@@ -407,21 +425,24 @@ struct RelatedFileScanner: Sendable {
             }
         }
 
-        guard !evidence.isEmpty || !Self.strings(in: job).isEmpty else { return evidence }
-        let strings = Self.strings(in: job)
-        // A privileged helper's job names the client it will accept and the team that signed
-        // it, in a requirement string. Both are the app's own identity, stated by the job.
-        if let identifier = request.bundleIdentifier, !identifier.isEmpty, !evidence.contains(where: { $0.weight == .decisive }),
-           strings.contains(where: { $0.contains("identifier \"\(identifier)\"") || $0.contains("identifier \(identifier)") }) {
+        // A string in argv, environment, MachServices or an arbitrary
+        // plist key is not a client authorization requirement. Inspect only
+        // the specifically named declarations, and describe mentions rather
+        // than proving who can actually connect or that a team is required.
+        let clients = (job["SMAuthorizedClients"] as? [String] ?? []).prefix(32)
+            .filter { $0.utf8.count <= 4096 }
+        if let identifier = request.bundleIdentifier, !identifier.isEmpty,
+           !evidence.contains(where: { $0.weight == .decisive }),
+           Self.mentionsRequirement(clients, prefix: #"\bidentifier\s+"#, value: identifier) {
             evidence.append(.init(kind: .bundleIdentifier,
-                                  description: "Its configuration names \(identifier) as an authorised client.",
-                                  weight: .strong, origin: .propertyList))
+                                  description: "SMAuthorizedClients mentions this application's signing identifier; the requirement is not evaluated.",
+                                  weight: .moderate, origin: .propertyList))
         }
         if let team = request.teamIdentifier, !team.isEmpty, !evidence.isEmpty,
-           strings.contains(where: { $0.contains(team) }) {
+           Self.mentionsRequirement(clients, prefix: #"\bcertificate\s+leaf\s*\[subject\.OU\]\s*=\s*"#, value: team) {
             evidence.append(.init(kind: .teamIdentifierMatch,
-                                  description: "Its configuration is restricted to development team \(team), which signed this application.",
-                                  weight: .strong, origin: .propertyList))
+                                  description: "SMAuthorizedClients mentions this application's signing team; the requirement is not evaluated.",
+                                  weight: .moderate, origin: .propertyList))
         }
         return evidence
     }
@@ -429,26 +450,34 @@ struct RelatedFileScanner: Sendable {
     /// The executables a matched launchd job runs from outside the bundle.
     ///
     /// This is the component that survives dragging the app to the Trash: the plist can be
-    /// removed and the helper stays installed, or the reverse. It inherits the job's own
-    /// strongest evidence, because a job that belongs to the app runs what belongs to it.
-    private func helperReferences(in job: [String: Any], request: Request, evidence: [Evidence])
+    /// removed and the helper stays installed, or the reverse. The declaration
+    /// establishes a reference, not ownership of the referenced file.
+    private func helperReferences(in job: [String: Any], request: Request)
         -> [(url: URL, category: RelatedFile.Category, evidence: [Evidence], component: String?)] {
         let bundlePath = request.bundleURL.standardizedFileURL.resolvingSymlinksInPath().path
         let label = job["Label"] as? String
-        let weight = evidence.filter(\.isAffirmative).min { $0.strength.rank < $1.strength.rank }?.strength ?? .moderate
+        // The job's attribution does not transfer ownership to the binary:
+        // an arbitrary third-party executable may be named by a plist.
+        // Independent signature or exact identifier evidence is evaluated separately.
+        let weight: EvidenceStrength = .moderate
         var referenced: [(URL, RelatedFile.Category, [Evidence], String?)] = []
         for program in Self.programs(in: job) {
             guard !program.hasPrefix(bundlePath + "/"), program != bundlePath,
                   program.hasPrefix("/"), !Self.isSystemExecutable(program),
-                  FileManager.default.fileExists(atPath: program) else { continue }
+                  Self.isOrdinaryProgram(program) else { continue }
             let url = URL(fileURLWithPath: program)
             let named = label.map { "the launchd job \($0)" } ?? "a launchd job"
             let piece = Evidence(kind: .launchdReference,
-                                 description: "Run by \(named), which belongs to this application. It stays installed when the app is removed.",
+                                 description: "Declared as the executable of \(named), associated with this application; ownership and runtime are not established by this declaration.",
                                  weight: weight, origin: .propertyList)
             referenced.append((url, Self.componentCategory(for: url, label: label), [piece], label))
         }
         return referenced
+    }
+
+    private static func isOrdinaryProgram(_ path: String) -> Bool {
+        var info = stat()
+        return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
     }
 
     /// Where a referenced executable belongs in the summary.
@@ -470,38 +499,25 @@ struct RelatedFileScanner: Sendable {
 
     // MARK: Reading
 
-    private static func launchdJob(at url: URL) -> [String: Any]? {
-        guard url.pathExtension == "plist",
-              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-              values.isRegularFile == true, (values.fileSize ?? .max) <= 1024 * 1024,
-              let data = try? Data(contentsOf: url, options: .mappedIfSafe),
-              let job = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)
-                as? [String: Any]
-        else { return nil }
-        return job
-    }
-
     private static func programs(in job: [String: Any]) -> [String] {
-        [job["Program"] as? String, job["BundleProgram"] as? String].compactMap { $0 }
-            + (job["ProgramArguments"] as? [Any] ?? []).compactMap { $0 as? String }
+        // Program overrides argv[0]; later arguments are never executables.
+        // BundleProgram is relative and cannot be resolved from an installed
+        // standalone plist without independently knowing its owning bundle.
+        LaunchdDeclaration(job)?.absoluteProgram.map { [$0] } ?? []
     }
 
-    /// Every string in a job, one level into its dictionaries and arrays. Requirement
-    /// strings live under `SMAuthorizedClients` and `MachServices`, not at the top level.
-    private static func strings(in job: [String: Any], limit: Int = 200) -> [String] {
-        var found: [String] = []
-        func walk(_ value: Any, depth: Int) {
-            guard found.count < limit, depth <= 3 else { return }
-            switch value {
-            case let text as String: found.append(text)
-            case let array as [Any]: for item in array { walk(item, depth: depth + 1) }
-            case let dictionary as [String: Any]:
-                for (key, item) in dictionary { found.append(key); walk(item, depth: depth + 1) }
-            default: break
-            }
+    /// Bounded textual reference only, never a successful requirement
+    /// check. Exact token boundaries prevent prefix/suffix lookalikes.
+    private static func mentionsRequirement(_ clients: [String], prefix: String, value: String) -> Bool {
+        guard value.utf8.count <= 512,
+              value.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || ".-_".unicodeScalars.contains($0) })
+        else { return false }
+        let escaped = NSRegularExpression.escapedPattern(for: value)
+        let pattern = prefix + "(?:\"" + escaped + "\"|" + escaped + #")(?![A-Za-z0-9._-])"#
+        guard let expression = try? NSRegularExpression(pattern: pattern) else { return false }
+        return clients.contains { text in
+            expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
         }
-        walk(job, depth: 0)
-        return found
     }
 
     private func file(at url: URL, category: RelatedFile.Category, evidence: [Evidence],

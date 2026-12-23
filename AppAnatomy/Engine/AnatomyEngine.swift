@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 struct AnatomyEngine: Sendable {
     /// Bounds protect the inspector from unusually large or deeply nested bundles.
@@ -12,6 +13,7 @@ struct AnatomyEngine: Sendable {
             throw CocoaError(.fileReadUnsupportedScheme)
         }
         try Task.checkCancellation()
+        let launchdRoot = LaunchdDeclaration.rootWitness(root)
         let metadata: BundleMetadata?
         let metadataIssue: String?
         do {
@@ -25,6 +27,7 @@ struct AnatomyEngine: Sendable {
         var remaining = maximumNodes
         var fileCount = 0
         var issues: [String] = []
+        var launchdFiles: [String: stat] = [:]
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey,
                                          .fileSizeKey, .isExecutableKey, .contentModificationDateKey]
 
@@ -68,6 +71,11 @@ struct AnatomyEngine: Sendable {
                                        modifiedAt: values.contentModificationDate)
                 }
                 guard values.isRegularFile == true else { return nil }
+                // Only the two fixed launchd folders need these ephemeral
+                // physical file identities; bound the bookkeeping as well.
+                if launchdFiles.count < 128, let witness = LaunchdDeclaration.fileWitness(location, relativePath: relative) {
+                    launchdFiles[relative] = witness
+                }
                 fileCount += 1
                 var architectures: [String] = []
                 var isArchive = false
@@ -93,7 +101,9 @@ struct AnatomyEngine: Sendable {
         }
 
         guard let node = try visit(root, relative: ".", depth: 0) else { throw CocoaError(.fileReadUnknown) }
-        return AnatomyReport(root: node, metadata: metadata, metadataIssue: metadataIssue, modificationDate: modificationDate, fileCount: fileCount, issues: issues, inspectedAt: Date())
+        let launchd = launchdRoot.map { LaunchdDeclaration.bundled(in: root, expectedRoot: $0, inventory: node, fileWitnesses: launchdFiles) } ?? .unavailable
+        try Task.checkCancellation()
+        return AnatomyReport(root: node, metadata: metadata, metadataIssue: metadataIssue, modificationDate: modificationDate, fileCount: fileCount, issues: issues, inspectedAt: Date(), launchd: launchd)
     }
 
     private func kind(_ url: URL, directory: Bool) -> AnatomyNode.Kind {

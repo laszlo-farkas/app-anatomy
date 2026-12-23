@@ -49,8 +49,7 @@ struct PackageInspection: Sendable {
     let modified: Date?
     let sha256: String?
     let hashError: String?
-    let downloadSources: [String]
-    let quarantine: String?
+    let provenance: BundleDownloadProvenance
     let details: String
     let detailsComplete: Bool
     let detailsError: String?
@@ -78,12 +77,16 @@ struct PackageInspection: Sendable {
     static func inspect(_ input: URL) throws -> PackageInspection {
         guard input.isFileURL, let kind = Kind(url: input) else { throw Failure.unsupported }
         let url = input.standardizedFileURL
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
-                                          .contentModificationDateKey, .fileResourceIdentifierKey]
-        let before = try url.resourceValues(forKeys: keys)
-        guard before.isRegularFile == true, before.isSymbolicLink != true else { throw Failure.notRegularFile }
-        let size = Int64(before.fileSize ?? 0)
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw Failure.notRegularFile }
+        defer { close(fd) }
+        var before = stat(), after = stat(), currentPath = stat()
+        guard fstat(fd, &before) == 0, before.st_mode & S_IFMT == S_IFREG,
+              before.st_size >= 0 else { throw Failure.notRegularFile }
+        let size = Int64(before.st_size)
         guard size <= BundleContentHash.maximumFileBytes else { throw Failure.exceedsLimit }
+        let modified = Date(timeIntervalSince1970: Double(before.st_mtimespec.tv_sec)
+                            + Double(before.st_mtimespec.tv_nsec) / 1_000_000_000)
         try Task.checkCancellation()
 
         let fs = FileManager.default
@@ -94,7 +97,7 @@ struct PackageInspection: Sendable {
         do {
             // Hash while creating the no-follow private copy. The system
             // reader sees exactly the bytes to which the fingerprint refers.
-            let digest = try ReviewedContainerSnapshot.copy(url, to: reviewed)
+            let digest = try ReviewedContainerSnapshot.copy(url, to: reviewed, expectedIdentity: before)
             let (tool, args) = kind.arguments(for: reviewed.path)
             let raw = try readTool(tool, arguments: args)
             result = .success((digest, Capture(text: raw.text.replacingOccurrences(of: reviewed.path, with: url.lastPathComponent),
@@ -115,39 +118,16 @@ struct PackageInspection: Sendable {
             capture = Capture(text: "", complete: false, error: "No verified snapshot was available for the container reader.")
         }
 
-        let sourceData = attribute("com.apple.metadata:kMDItemWhereFroms", at: url)
-        let sources = sourceData.flatMap {
-            (try? PropertyListSerialization.propertyList(from: $0, format: nil)) as? [String]
-        } ?? []
-        let quarantine = attribute("com.apple.quarantine", at: url).flatMap {
-            String(data: $0, encoding: .utf8)
-        }
+        let provenance = BundleDownloadProvenance.inspectContainerDescriptor(fd)
         try Task.checkCancellation()
-        // URL resource values may be cached, so obtain a fresh URL for the final check.
-        let after = try URL(fileURLWithPath: url.path).resourceValues(forKeys: keys)
-        guard after.isRegularFile == true, after.isSymbolicLink != true,
-              before.fileSize == after.fileSize,
-              before.contentModificationDate == after.contentModificationDate,
-              (before.fileResourceIdentifier as? NSObject) == (after.fileResourceIdentifier as? NSObject)
+        guard fstat(fd, &after) == 0, lstat(url.path, &currentPath) == 0,
+              BundleDownloadProvenance.sameIdentity(before, after),
+              BundleDownloadProvenance.sameIdentity(after, currentPath)
         else { throw Failure.changedDuringInspection }
 
-        return PackageInspection(url: url, kind: kind, size: size, modified: before.contentModificationDate,
-                                 sha256: hash, hashError: hashError, downloadSources: Array(sources.prefix(32)),
-                                 quarantine: quarantine, details: capture.text,
-                                 detailsComplete: capture.complete, detailsError: capture.error)
-    }
-
-    // These are optional provenance hints supplied by the downloading application. They
-    // are not authenticated, and their absence does not mean a file was never downloaded.
-    private static func attribute(_ name: String, at url: URL) -> Data? {
-        let size = getxattr(url.path, name, nil, 0, 0, XATTR_NOFOLLOW)
-        guard size > 0, size <= 65_536 else { return nil }
-        var bytes = Data(count: size)
-        let count = bytes.withUnsafeMutableBytes {
-            getxattr(url.path, name, $0.baseAddress, size, 0, XATTR_NOFOLLOW)
-        }
-        guard count == size else { return nil }
-        return bytes
+        return PackageInspection(url: url, kind: kind, size: size, modified: modified,
+                                 sha256: hash, hashError: hashError, provenance: provenance,
+                                 details: capture.text, detailsComplete: capture.complete, detailsError: capture.error)
     }
 
     /// Optional macOS trust check for the original flat installer, not

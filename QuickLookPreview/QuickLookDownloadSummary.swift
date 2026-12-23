@@ -1,6 +1,9 @@
 import Foundation
 import CryptoKit
 import Darwin
+#if canImport(DownloadMetadataCore)
+import DownloadMetadataCore
+#endif
 
 /// Tiny Finder preview evidence model. No snapshot copy, extraction, mount,
 /// process, network, installed-app lookup, or persistent state.
@@ -23,8 +26,7 @@ struct QuickLookDownloadSummary: Sendable, Equatable {
     let modified: Date
     let recognizedHeader: Bool
     let sha256: String?
-    let sourceHost: String?
-    let hasQuarantineMetadata: Bool
+    let provenance: LocalDownloadMetadata
 
     static let hashBudget: Int64 = 8 << 20
 
@@ -65,36 +67,15 @@ struct QuickLookDownloadSummary: Sendable, Equatable {
             guard count == initial.st_size else { throw Failure.changed }
             digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
         }
-        let sourceHost = attribute(fd, "com.apple.metadata:kMDItemWhereFroms").flatMap { bytes -> String? in
-            guard let list = (try? PropertyListSerialization.propertyList(from: bytes, format: nil)) as? [String] else { return nil }
-            return list.prefix(8).compactMap { item -> String? in
-                guard let url = URLComponents(string: item), let scheme = url.scheme?.lowercased(),
-                      ["https", "http"].contains(scheme), let host = url.host, !host.isEmpty else { return nil }
-                return String(host.prefix(253))
-            }.first
-        }
-        let hasQuarantine = attribute(fd, "com.apple.quarantine") != nil
-        guard fstat(fd, &final) == 0, final.st_size == initial.st_size,
-              final.st_dev == initial.st_dev, final.st_ino == initial.st_ino,
-              final.st_mtimespec.tv_sec == initial.st_mtimespec.tv_sec,
-              final.st_mtimespec.tv_nsec == initial.st_mtimespec.tv_nsec,
-              final.st_ctimespec.tv_sec == initial.st_ctimespec.tv_sec,
-              final.st_ctimespec.tv_nsec == initial.st_ctimespec.tv_nsec else { throw Failure.changed }
+        let provenance = LocalDownloadMetadata.readDescriptor(fd)
+        try Task.checkCancellation()
+        var path = stat()
+        guard fstat(fd, &final) == 0, lstat(url.path, &path) == 0,
+              LocalDownloadMetadata.sameIdentity(initial, final),
+              LocalDownloadMetadata.sameIdentity(final, path) else { throw Failure.changed }
         let name = String(url.lastPathComponent.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(180))
         return .init(displayName: name, kind: kind, byteCount: initial.st_size,
             modified: Date(timeIntervalSince1970: Double(initial.st_mtimespec.tv_sec)),
-            recognizedHeader: recognized, sha256: digest, sourceHost: sourceHost,
-            hasQuarantineMetadata: hasQuarantine)
+            recognizedHeader: recognized, sha256: digest, provenance: provenance)
     }
-    /// Read only the selected descriptor's bounded provenance attributes.
-    /// The preview exposes host names, never URLs, paths, query strings,
-    /// credentials, quarantine identifiers or links to an external site.
-    private static func attribute(_ fd: Int32, _ name: String) -> Data? {
-        let size = fgetxattr(fd, name, nil, 0, 0, 0)
-        guard size > 0, size <= 16_384 else { return nil }
-        var data = Data(count: size)
-        let n = data.withUnsafeMutableBytes { fgetxattr(fd, name, $0.baseAddress, size, 0, 0) }
-        return n == size ? data : nil
-    }
-
 }

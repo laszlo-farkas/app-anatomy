@@ -144,8 +144,9 @@ final class RelatedFileScannerTests: XCTestCase {
                       "A nested match must say where it was found.")
     }
 
-    /// A launchd job is judged by the program it runs, not by the name of its plist.
-    func testLaunchdJobPointingIntoTheBundleIsConfirmed() throws {
+    /// A static declaration of an existing bundled program is useful
+    /// association evidence, not proof of the job's ownership or execution.
+    func testLaunchdJobPointingIntoTheBundleIsRelatedButNotConfirmed() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let agents = root.appendingPathComponent("LaunchAgents", isDirectory: true)
         let bundle = root.appendingPathComponent("Notes.app", isDirectory: true)
@@ -157,10 +158,15 @@ final class RelatedFileScannerTests: XCTestCase {
             try PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0)
                 .write(to: agents.appendingPathComponent(name))
         }
+        let updater = bundle.appendingPathComponent("Contents/MacOS/Updater")
+        try FileManager.default.createDirectory(at: updater.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([0]).write(to: updater)
         try write("zz.unrelated.plist", [
             "Label": "zz.unrelated",
-            "ProgramArguments": [bundle.appendingPathComponent("Contents/MacOS/Updater").path],
+            "ProgramArguments": [updater.path],
         ])
+        try write("zz.missing.plist", ["Label":"zz.missing",
+            "Program":bundle.appendingPathComponent("Contents/MacOS/Missing").path])
         try write("com.example.Notes.Agent.plist", ["Label": "com.example.Notes.Agent"])
         try write("com.elsewhere.job.plist", ["Label": "com.elsewhere.job", "Program": "/usr/bin/true"])
 
@@ -169,8 +175,9 @@ final class RelatedFileScannerTests: XCTestCase {
         let files = try scanner.scan(request(bundle: bundle)).files
         let byName = Dictionary(uniqueKeysWithValues: files.map { ($0.name, $0) })
 
-        XCTAssertEqual(byName["zz.unrelated.plist"]?.confidence, .confirmed,
-                       "A job running the app's own executable is confirmed despite its filename.")
+        XCTAssertEqual(byName["zz.unrelated.plist"]?.confidence, .likely,
+                       "A job declaring an existing bundled executable is related, not proven owned.")
+        XCTAssertNil(byName["zz.missing.plist"], "A nonexistent program cannot establish association.")
         XCTAssertEqual(byName["zz.unrelated.plist"]?.reason.contains("Updater"), true)
         XCTAssertEqual(byName["com.example.Notes.Agent.plist"]?.confidence, .likely)
         XCTAssertNil(byName["com.elsewhere.job.plist"])

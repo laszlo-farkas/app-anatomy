@@ -23,6 +23,7 @@ struct ContentView: View {
     /// The Overview first: it is the surface that answers what the application is before
     /// anybody has chosen a question to ask about it.
     @State private var section: InspectionSection = .summary
+    @State private var shortcutInbox = AnatomyShortcutInbox.shared
     /// The Uninstall action, opened from the toolbar, the hero menu, or the related-file rows in
     /// the trailing inspector.
     @State private var isUninstalling = false
@@ -50,6 +51,10 @@ struct ContentView: View {
                 Divider()
                 NodeInspectorView(node: inspectorNode,
                                   components: session.report?.root.components ?? [],
+                                  fileFingerprintSubject: session.report.flatMap { report in
+                                      ExactFileFingerprint.Subject.installed(selected: store.selectedApplication?.url,
+                                          reportRoot: report.root.url, node: inspectorNode, inspectionDate: report.inspectedAt)
+                                  },
                                   showApplicationSecurity: { section = .security })
                     .id(inspectorNode.url)
             }
@@ -171,6 +176,33 @@ struct ContentView: View {
         .task {
             store.observeRunningApplications()
             await store.loadLibraryIfNeeded()
+        }
+        .task(id: shortcutInbox.pending?.id) {
+            guard let id = shortcutInbox.pending?.id,
+                  let request = shortcutInbox.take(id: id,
+                      acceptedRevision: UserDefaults.standard.integer(forKey: TermsAcceptance.key)) else { return }
+            if request.destination == .download {
+                store.choosePackage()
+                return
+            }
+            // Use existing application discovery and native navigation. No arbitrary
+            // paths, upload, new monitoring enrollment or installed app execution.
+            store.preferredSection = nil
+            store.pendingComparison = nil
+            store.anatomyFocus = nil
+            section = request.section
+            if let name = request.applicationName {
+                store.scope = .all
+                store.selection = nil
+                store.searchText = name
+                if let match = request.uniqueApplication(in: store.applications),
+                   store.filteredApplications.contains(where: { $0.id == match.id }) {
+                    store.selection = match.id
+                }
+            } else if store.selectedApplication == nil {
+                store.scope = .all
+                store.searchText = ""
+            }
         }
         .toolbar {
             ToolbarItem {

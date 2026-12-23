@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build/cli
 sources=()
-while IFS= read -r source; do sources+=("$source"); done < <(find AppAnatomy/Engine -name '*.swift' -print | sort)
+while IFS= read -r source; do sources+=("$source"); done < <(find AppAnatomy/Engine SharedDownloadMetadata -name '*.swift' -print | sort)
 xcrun swiftc -swift-version 6 -O -target "$(uname -m)-apple-macosx26.0" \
     -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
     -module-cache-path "${TMPDIR:-/tmp}/appanatomy-cli-cache" \

@@ -158,24 +158,9 @@ struct ApplicationIdentity: Sendable {
 
     /// Labels of launchd jobs the app ships for `SMAppService`, which it registers on launch.
     private static func bundledLaunchdLabels(inBundleAt root: URL) -> [Component] {
-        var labels: [Component] = []
-        for relative in ["Contents/Library/LaunchAgents", "Contents/Library/LaunchDaemons"] {
-            guard let contents = try? FileManager.default.contentsOfDirectory(
-                at: root.appending(path: relative), includingPropertiesForKeys: nil) else { continue }
-            for job in contents where job.pathExtension == "plist" {
-                guard let values = try? job.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                      values.isRegularFile == true, (values.fileSize ?? .max) <= 1024 * 1024,
-                      let data = try? Data(contentsOf: job, options: .mappedIfSafe),
-                      let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)
-                        as? [String: Any] else { continue }
-                // The label is the identity launchd knows the job by; the filename is only a
-                // convention, so it is not used as a fallback.
-                if let label = plist["Label"] as? String, !label.isEmpty {
-                    labels.append(.init(identifier: label, kind: .launchdJob))
-                }
-            }
+        LaunchdDeclaration.bundled(in: root).jobs.map {
+            .init(identifier: $0.declaration.label, kind: .launchdJob)
         }
-        return labels
     }
 }
 

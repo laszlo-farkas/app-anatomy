@@ -8,7 +8,7 @@ enum ReviewedContainerSnapshot {
     enum Failure: Error, Equatable { case invalidInput, changed, insufficientSpace }
     @discardableResult
     static func copy(_ source: URL, expectedSHA256: String? = nil, to destination: URL,
-                     limit: Int64 = 4 << 30) throws -> String {
+                     limit: Int64 = 4 << 30, expectedIdentity: stat? = nil) throws -> String {
         guard source.isFileURL, destination.isFileURL, expectedSHA256 == nil || expectedSHA256?.count == 64,
               limit > 0, limit <= 4 << 30 else { throw Failure.invalidInput }
         let fd = open(source.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
@@ -18,6 +18,10 @@ enum ReviewedContainerSnapshot {
         var original = stat(), after = stat()
         guard fstat(fd, &original) == 0, original.st_mode & S_IFMT == S_IFREG,
               original.st_size >= 0, original.st_size <= limit else { throw Failure.invalidInput }
+        if let expectedIdentity,
+           !BundleDownloadProvenance.sameIdentity(expectedIdentity, original) {
+            throw Failure.changed
+        }
         var filesystem = statfs()
         guard statfs(destination.deletingLastPathComponent().path, &filesystem) == 0,
               filesystem.f_bsize > 0 else { throw Failure.insufficientSpace }

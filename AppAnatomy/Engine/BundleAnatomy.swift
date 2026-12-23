@@ -164,6 +164,8 @@ struct BundleAnatomy: Sendable {
     }
 
     let deployment: [DeploymentEntry]
+    var launchd: LaunchdDeclaration.BundledSnapshot = .unavailable
+    var componentInventoryPartial = true
 
     /// The highest minimum any component requires, which is what the application effectively needs.
     var effectiveMinimumSystem: String? {
@@ -892,6 +894,6 @@ extension BundleAnatomy {
             directories: directories, resources: resources, observations: observations, relationships: relationships,
             runtimes: runtimes, duplicates: duplicates, scripts: scripts, iconPath: iconPath,
             totalBytes: totalBytes, fileCount: fileCount,
-            issues: issues.map { $0.replacingOccurrences(of: base, with: memberPath) }, inspectedAt: inspectedAt, deployment: deployment)
+            issues: issues.map { $0.replacingOccurrences(of: base, with: memberPath) }, inspectedAt: inspectedAt, deployment: deployment, launchd: launchd, componentInventoryPartial: componentInventoryPartial)
     }
 }

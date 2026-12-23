@@ -15,6 +15,7 @@ import UniformTypeIdentifiers
 /// measurement.
 struct BundleView: View {
     @Environment(ApplicationStore.self) private var store
+    @Environment(\.updateMonitorLifecycle) private var monitorOwner
     let application: InstalledApplication?
     let report: AnatomyReport
     let signature: CodeSignature?
@@ -52,6 +53,25 @@ struct BundleView: View {
                         VStack(alignment: .leading, spacing: 18) {
                             identity(anatomy)
                             location(anatomy)
+                        }
+                    }
+                    // Never read a detached archive member's synthetic path
+                    // or borrow metadata from another selected application.
+                    if let subject = BundleDownloadProvenance.Subject.installed(
+                        application?.url, report: report.root.url, analysis: anatomy.url,
+                        downloaded: downloaded, inspectionDate: report.inspectedAt) {
+                        let provenance = InstalledBundleProvenanceView(subject: subject,
+                            declaredID: anatomy.identity.bundleIdentifier, signature: signature)
+                        provenance.id(provenance.selectionID)
+                        let monitorSelection = UpdateMonitorSession.Selection(subject: subject,
+                            declaredID: anatomy.identity.bundleIdentifier, version: anatomy.identity.version,
+                            build: anatomy.identity.build, signature: signature)
+                        if let monitorOwner {
+                            ScheduledUpdateMonitorView(selection: monitorSelection, owner: monitorOwner)
+                                .id(provenance.selectionID)
+                        } else {
+                            Label("Local update monitoring unavailable", systemImage:"exclamationmark.shield")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     structure(anatomy)

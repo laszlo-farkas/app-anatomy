@@ -68,6 +68,7 @@ struct AnatomyReport: Sendable {
     let fileCount: Int
     let issues: [String]
     let inspectedAt: Date
+    var launchd: LaunchdDeclaration.BundledSnapshot = .unavailable
 }
 
 
@@ -87,6 +88,6 @@ extension AnatomyReport {
         }
         return AnatomyReport(root: project(root), metadata: metadata, metadataIssue: metadataIssue.map(redact),
                              modificationDate: modificationDate, fileCount: fileCount,
-                             issues: issues.map(redact), inspectedAt: inspectedAt)
+                             issues: issues.map(redact), inspectedAt: inspectedAt, launchd: launchd)
     }
 }

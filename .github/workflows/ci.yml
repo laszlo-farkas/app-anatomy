@@ -28,6 +28,9 @@ jobs:
           lipo "$app/Contents/MacOS/App Anatomy" -verify_arch x86_64
           lipo "$app/Contents/Helpers/AppAnatomyUpdater" -verify_arch arm64
           lipo "$app/Contents/Helpers/AppAnatomyUpdater" -verify_arch x86_64
+          lipo "$app/Contents/Helpers/AppAnatomyMCP" -verify_arch arm64
+          lipo "$app/Contents/Helpers/AppAnatomyMCP" -verify_arch x86_64
           preview="$app/Contents/PlugIns/AppAnatomyPreview.appex"
           lipo "$preview/Contents/MacOS/AppAnatomyPreview" -verify_arch arm64
           lipo "$preview/Contents/MacOS/AppAnatomyPreview" -verify_arch x86_64
+          python3 scripts/app-intents-smoke.py "$app"

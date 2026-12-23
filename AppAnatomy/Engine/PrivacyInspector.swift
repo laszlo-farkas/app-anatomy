@@ -65,6 +65,7 @@ struct PrivacyInspector: Sendable {
 
         var issues: [String] = []
         let found = components(of: root)
+        var declarationInventoryComplete = found.coverageComplete
         var components: [PrivacyComponent] = []
         var declarations: [PrivacyDeclaration] = []
         var capabilities: [PrivacyCapability] = []
@@ -75,6 +76,7 @@ struct PrivacyInspector: Sendable {
         for candidate in found.bundles {
             try Task.checkCancellation()
             let metadata = try? BundleMetadata.read(at: candidate.url)
+            if metadata == nil { declarationInventoryComplete = false }
             if candidate.path == ".", metadata == nil {
                 issues.append("Info.plist could not be read, so no declaration could be established.")
             }
@@ -132,7 +134,7 @@ struct PrivacyInspector: Sendable {
             evidence: evidence,
             issues: issues,
             truncated: found.truncated,
-            inspectedAt: now)
+            inspectedAt: now, declarationInventoryComplete: declarationInventoryComplete)
     }
 
     // MARK: - Components
@@ -159,10 +161,11 @@ struct PrivacyInspector: Sendable {
     ///
     /// Only bundles are collected. A loose executable in `Contents/MacOS` has no Info.plist and no
     /// privacy manifest of its own, so walking to it would cost time for nothing.
-    private func components(of root: URL) -> (bundles: [Candidate], truncated: Bool) {
+    private func components(of root: URL) -> (bundles: [Candidate], truncated: Bool, coverageComplete: Bool) {
         var result = [Candidate(url: root, path: ".", kind: .mainApplication)]
         var seen: Set<String> = ["."]
         var truncated = false
+        var coverageComplete = true
         let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
 
         func relative(_ url: URL) -> String? {
@@ -172,21 +175,28 @@ struct PrivacyInspector: Sendable {
         }
 
         func walk(_ bundle: URL, depth: Int) {
-            guard depth < options.maximumDepth else { return }
+            guard depth < options.maximumDepth else { coverageComplete = false; return }
             for location in Self.nestedLocations {
-                guard result.count < options.maximumComponents else { truncated = true; return }
+                guard result.count < options.maximumComponents else { truncated = true; coverageComplete = false; return }
                 let directory = bundle.appendingPathComponent(location)
-                guard let entries = try? FileManager.default.contentsOfDirectory(
-                    at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-                    options: [.skipsHiddenFiles]) else { continue }
+                let entries: [URL]
+                do {
+                    entries = try FileManager.default.contentsOfDirectory(
+                        at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                        options: [.skipsHiddenFiles])
+                } catch CocoaError.fileReadNoSuchFile { continue }
+                catch CocoaError.fileNoSuchFile { continue }
+                catch { coverageComplete = false; continue }
                 for entry in entries.sorted(by: {
                     $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
                 }) {
-                    guard result.count < options.maximumComponents else { truncated = true; return }
-                    let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                    guard result.count < options.maximumComponents else { truncated = true; coverageComplete = false; return }
+                    guard let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else {
+                        coverageComplete = false; continue
+                    }
                     // `Versions/Current` and a framework's top-level symlinks point at code that
                     // is already counted under its real path.
-                    guard values?.isSymbolicLink != true, values?.isDirectory == true else { continue }
+                    guard values.isSymbolicLink != true, values.isDirectory == true else { continue }
                     guard let kind = kind(of: entry, in: location) else { continue }
                     guard let path = relative(entry), seen.insert(path).inserted else { continue }
                     result.append(Candidate(url: entry, path: path, kind: kind))
@@ -196,7 +206,7 @@ struct PrivacyInspector: Sendable {
         }
 
         walk(root, depth: 0)
-        return (result, truncated)
+        return (result, truncated, coverageComplete)
     }
 
     private func kind(of url: URL, in location: String) -> PrivacyComponent.Kind? {
