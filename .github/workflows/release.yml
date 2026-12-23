@@ -11,7 +11,7 @@ permissions:
 jobs:
   package:
     if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
-    runs-on: macos-26
+    runs-on: macos-26-intel # Standard public runner; universal binary still required
     timeout-minutes: 45
     environment: release
     env:
